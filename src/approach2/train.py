@@ -49,10 +49,11 @@ def train(cfg_dict: DictConfig) -> None:
         logger=TensorBoardImageLogger(save_dir=output_dir, name="tensorboard", version=""),
         callbacks=callbacks,
         val_check_interval=cfg.trainer.val_check_interval,
-        check_val_every_n_epoch=None,  # int interval counts global steps
+        check_val_every_n_epoch=None,  # int interval counts training batches (= global steps without accumulation)
         enable_progress_bar=True,
         log_every_n_steps=10,  # Lightning default 50 hides train curves on short runs
         gradient_clip_val=cfg.trainer.gradient_clip_val,
+        accumulate_grad_batches=a2_cfg.accumulate_grad_batches,
         max_steps=cfg.trainer.max_steps,
         num_sanity_val_steps=cfg.trainer.num_sanity_val_steps,
         **trainer_precision_kwargs(a2_cfg.precision),

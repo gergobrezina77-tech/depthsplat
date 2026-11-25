@@ -13,6 +13,7 @@ approach2:
   save_grids: false
   head_mode: score
   precision: "32"
+  accumulate_grad_batches: 1
 
 model:
   encoder:

@@ -44,3 +44,9 @@ def test_precision_int_coerced():
 def test_rejects_unknown_values(key, value):
     with pytest.raises(ValueError):
         load_approach2_cfg(OmegaConf.create({"approach2": {key: value}}))
+
+
+def test_accumulate_grad_batches():
+    assert load_approach2_cfg(OmegaConf.create({})).accumulate_grad_batches == 1
+    cfg = load_approach2_cfg(OmegaConf.create({"approach2": {"accumulate_grad_batches": 6}}))
+    assert cfg.accumulate_grad_batches == 6

@@ -22,6 +22,7 @@ class Approach2Cfg:
     save_grids: bool = False  # eval: write GT vs. method x budget image grids
     head_mode: str = "score"  # "score" or "refine"
     precision: str = "32"  # "32" or "16-mixed"
+    accumulate_grad_batches: int = 1  # batches per optimizer step
 
 
 def load_approach2_cfg(cfg_dict: DictConfig) -> Approach2Cfg:
