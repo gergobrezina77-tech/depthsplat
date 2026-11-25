@@ -1,7 +1,7 @@
 """Per scene: export frozen + refine top-k Gaussian sets as PLY and render a fly-through video.
 
 Writes <output_dir>/ply/<scene>/<set>.ply and <output_dir>/videos/<scene>.mp4 (panels side by side,
-camera interpolated between the two context views). Run via scripts/a2_eval.sh with
+camera interpolated between the first and last context view). Run via scripts/a2_eval.sh with
 MODULE=src.approach2.export_3d (needs approach2.head_mode=refine and a head checkpoint).
 """
 import warnings
@@ -54,8 +54,8 @@ def export_step(wrapper, batch) -> None:
         ctx = batch["context"]
         t = torch.linspace(0, 1, NUM_FRAMES, device=s.device)
         t = (torch.cos(torch.pi * (t + 1)) + 1) / 2
-        extrinsics = interpolate_extrinsics(ctx["extrinsics"][0, 0], ctx["extrinsics"][0, 1], t)[None]
-        intrinsics = interpolate_intrinsics(ctx["intrinsics"][0, 0], ctx["intrinsics"][0, 1], t)[None]
+        extrinsics = interpolate_extrinsics(ctx["extrinsics"][0, 0], ctx["extrinsics"][0, -1], t)[None]
+        intrinsics = interpolate_intrinsics(ctx["intrinsics"][0, 0], ctx["intrinsics"][0, -1], t)[None]
         near = repeat(ctx["near"][:, 0], "b -> b v", v=NUM_FRAMES)
         far = repeat(ctx["far"][:, 0], "b -> b v", v=NUM_FRAMES)
         panels = []
