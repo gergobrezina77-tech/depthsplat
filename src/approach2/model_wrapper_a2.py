@@ -58,6 +58,8 @@ class ModelWrapperA2(ModelWrapperA1):
         self.a2_scenes: set[str] = set()
         self.a2_warm = False
         self.strict_loading = False  # head-only checkpoints lack the frozen DepthSplat keys
+        self.a2_oom_skips = {"forward": 0, "backward": 0, "val": 0}
+        self.a2_last_scenes = None
 
     def scores(self, batch, timings: dict | None = None):
         # batch is already shimmed. Score mode: DepthSplat runs without grad, only the head gets gradients.
@@ -146,15 +148,61 @@ class ModelWrapperA2(ModelWrapperA1):
     def on_validation_epoch_start(self) -> None:
         self.a2_val_image_done = False
 
+    def _oom_skip(self, kind: str) -> None:
+        # Out-of-memory guard: count and report the skip, then free the cached blocks.
+        self.a2_oom_skips[kind] += 1
+        print(f"OOM skip ({kind}) at step {self.global_step}, scenes {self.a2_last_scenes}, totals {self.a2_oom_skips}")
+        torch.cuda.empty_cache()
+
+    def _log_oom_skips(self) -> None:
+        for kind, count in self.a2_oom_skips.items():
+            self.log(f"oom/{kind}_skips", float(count))
+
     def training_step(self, batch, batch_idx):
         from .training import masked_training_step
 
-        return masked_training_step(self, batch)
+        self.a2_last_scenes = batch.get("scene")
+
+        # The except clause only flags the OOM: its traceback pins the step's tensors until it ends.
+        loss = None
+        try:
+            loss = masked_training_step(self, batch)
+        except torch.OutOfMemoryError:
+            pass
+        if loss is None:
+            self._oom_skip("forward")
+
+            # Zero loss on the head: the batch adds no gradient, but the accumulation window still steps.
+            loss = sum(p.sum() for p in self.parameters() if p.requires_grad) * 0.0
+        self._log_oom_skips()
+        return loss
+
+    def backward(self, loss, *args, **kwargs) -> None:
+        # On OOM restore the head gradients accumulated so far, so the failed batch adds nothing.
+        params = [p for p in self.parameters() if p.requires_grad]
+        saved = [None if p.grad is None else p.grad.clone() for p in params]
+        failed = False
+        try:
+            super().backward(loss, *args, **kwargs)
+        except torch.OutOfMemoryError:
+            failed = True
+        if failed:
+            for p, g in zip(params, saved):
+                p.grad = g
+            self._oom_skip("backward")
 
     def validation_step(self, batch, batch_idx):
         from .validation import budget_validation_step
 
-        return budget_validation_step(self, batch)
+        self.a2_last_scenes = batch.get("scene")
+        failed = False
+        try:
+            return budget_validation_step(self, batch)
+        except torch.OutOfMemoryError:
+            failed = True
+        if failed:
+            self._oom_skip("val")
+        return None
 
     def test_step(self, batch, batch_idx):
         from .evaluation import budget_test_step
