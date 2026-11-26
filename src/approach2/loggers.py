@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from omegaconf import DictConfig, OmegaConf
@@ -23,7 +24,7 @@ def build_loggers(cfg_dict: DictConfig, a2_cfg: Approach2Cfg, output_dir: Path) 
             project=wb.project,
             name=output_dir.name,
             save_dir=output_dir,
-            mode=wb.mode,
+            mode=os.environ.get("WANDB_MODE", wb.mode),  # env wins, so WANDB_MODE=disabled always stops uploads
             tags=tags,
             log_model=False,
             id=wb.id,
