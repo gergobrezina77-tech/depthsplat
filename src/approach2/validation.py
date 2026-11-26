@@ -33,17 +33,19 @@ def budget_validation_step(wrapper, batch) -> None:
             wrapper.log(f"val/psnr_minus_random@{k}", psnr - psnr_rand)
 
         k_full = renders[1.0] if 1.0 in renders else wrapper._render(gaussians, batch).color[0]
+        # Score mode keeps the frozen Gaussians, so its full set is the frozen render.
+        rgb_frozen = wrapper._render(frozen, batch).color[0] if refine else k_full
         if refine:
-            rgb_frozen = wrapper._render(frozen, batch).color[0]
             wrapper.log(
                 "val/psnr_full_minus_frozen",
                 compute_psnr(rgb_gt, k_full).mean() - compute_psnr(rgb_gt, rgb_frozen).mean(),
             )
 
-    if wrapper.a2_val_image_done:
+    scene = wrapper.a2_cfg.val_image_scene
+    if wrapper.a2_val_image_done or (scene is not None and batch["scene"][0] != scene):
         return
-    # First target view: GT | k=1 | smallest k.
-    grid = hcat(rgb_gt[0], k_full[0], renders[min(budgets)][0])
+    # First target view: GT | frozen DepthSplat | head at every budget, largest k first.
+    grid = hcat(rgb_gt[0], rgb_frozen[0], *(renders[k][0] for k in sorted(budgets, reverse=True)))
     log_image_all(
         wrapper,
         "comparison", [prep_image(add_border(grid))], step=wrapper.global_step,

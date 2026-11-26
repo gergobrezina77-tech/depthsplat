@@ -9,7 +9,7 @@ CUDA_VISIBLE_DEVICES=${GPU:-0} poetry run python -m src.approach2.train \
 dataset.roots=[/mnt/hdd/depthsplat/datasets/dl3dv] \
 data_loader.train.batch_size=1 \
 trainer.max_steps=30000 \
-trainer.val_check_interval=2000 \
+trainer.val_check_interval=1000 \
 checkpointing.every_n_train_steps=5000 \
 output_dir=$OUT \
 "${@:2}"
