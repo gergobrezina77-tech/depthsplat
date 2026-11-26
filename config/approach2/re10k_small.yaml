@@ -14,6 +14,7 @@ approach2:
   head_mode: score
   precision: "32"
   accumulate_grad_batches: 1
+  logger: tensorboard  # tensorboard, wandb or both
 
 model:
   encoder:

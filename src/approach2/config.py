@@ -23,6 +23,7 @@ class Approach2Cfg:
     head_mode: str = "score"  # "score" or "refine"
     precision: str = "32"  # "32" or "16-mixed"
     accumulate_grad_batches: int = 1  # batches per optimizer step
+    logger: str = "tensorboard"  # "tensorboard", "wandb" or "both"
 
 
 def load_approach2_cfg(cfg_dict: DictConfig) -> Approach2Cfg:
@@ -36,4 +37,6 @@ def load_approach2_cfg(cfg_dict: DictConfig) -> Approach2Cfg:
         raise ValueError(f"approach2.head_mode must be score or refine, got {cfg.head_mode!r}")
     if cfg.precision not in ("32", "16-mixed"):
         raise ValueError(f"approach2.precision must be 32 or 16-mixed, got {cfg.precision!r}")
+    if cfg.logger not in ("tensorboard", "wandb", "both"):
+        raise ValueError(f"approach2.logger must be tensorboard, wandb or both, got {cfg.logger!r}")
     return cfg

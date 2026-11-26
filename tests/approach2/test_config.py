@@ -40,7 +40,11 @@ def test_precision_int_coerced():
     assert load_approach2_cfg(OmegaConf.create({"approach2": {"precision": 32}})).precision == "32"
 
 
-@pytest.mark.parametrize("key,value", [("head_mode", "merge"), ("precision", "16")])
+def test_logger_default():
+    assert load_approach2_cfg(OmegaConf.create({})).logger == "tensorboard"
+
+
+@pytest.mark.parametrize("key,value", [("head_mode", "merge"), ("precision", "16"), ("logger", "mlflow")])
 def test_rejects_unknown_values(key, value):
     with pytest.raises(ValueError):
         load_approach2_cfg(OmegaConf.create({"approach2": {key: value}}))
