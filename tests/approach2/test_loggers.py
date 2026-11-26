@@ -73,7 +73,7 @@ def test_log_image_all_fans_out():
 
 def test_wandb_mode_env_overrides_config(tmp_path, monkeypatch):
     monkeypatch.setenv("WANDB_MODE", "disabled")
-    cfg_dict, a2_cfg = _cfg(tmp_path, "approach2.logger=wandb", "wandb.mode=online")
+    cfg_dict, a2_cfg = _cfg(tmp_path, "approach2.logger=wandb")  # offline: a regression must not upload
     (wb,) = build_loggers(cfg_dict, a2_cfg, tmp_path)
     assert wb._wandb_init["mode"] == "disabled"
     assert not (tmp_path / "wandb").exists()
