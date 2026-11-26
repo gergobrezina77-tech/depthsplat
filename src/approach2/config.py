@@ -24,6 +24,8 @@ class Approach2Cfg:
     precision: str = "32"  # "32" or "16-mixed"
     accumulate_grad_batches: int = 1  # batches per optimizer step
     logger: str = "tensorboard"  # "tensorboard", "wandb" or "both"
+    head_norm: bool = False  # GroupNorm in every head double conv (False = checkpoints before 2026-11-26)
+    adam_eps: float = 1e-8  # AdamW eps; 1e-6 caps the steps of weights with tiny gradients
 
 
 def load_approach2_cfg(cfg_dict: DictConfig) -> Approach2Cfg:

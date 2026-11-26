@@ -61,7 +61,7 @@ def train(cfg_dict: DictConfig) -> None:
     val_loader = build_val_loader(cfg_dict, a2_cfg.val_root, a2_cfg.val_index_path)
     if cfg.checkpointing.load is not None:
         resume = torch.load(cfg.checkpointing.load, map_location="cpu")
-        check_head_mode(resume, a2_cfg.head_mode, str(cfg.checkpointing.load))
+        check_head_mode(resume, a2_cfg.head_mode, a2_cfg.head_norm, str(cfg.checkpointing.load))
     # Resume (optimizer state included) from a Lightning checkpoint, as upstream.
     trainer.fit(
         wrapper,

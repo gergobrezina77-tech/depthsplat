@@ -46,13 +46,14 @@ class ModelWrapperA2(ModelWrapperA1):
         wrap_adapter_fp32(encoder.gaussian_adapter)  # fp32 adapter in both modes (spec 4/5.9)
         if a2_cfg.head_mode == "refine":
             self.score_head = ScoreHead(
-                channels=a2_cfg.head_channels, out_channels=38, zero_init_channels=37
+                channels=a2_cfg.head_channels, out_channels=38, zero_init_channels=37,
+                norm=a2_cfg.head_norm,
             )
             self.depth_capture = DepthCapture(encoder.gaussian_regressor)
             self.refine_hook = RefineHook(encoder.gaussian_head, self.score_head, self.depth_capture)
             self.head_hook = None
         else:
-            self.score_head = ScoreHead(channels=a2_cfg.head_channels)
+            self.score_head = ScoreHead(channels=a2_cfg.head_channels, norm=a2_cfg.head_norm)
             self.head_hook = HeadInputHook(encoder.gaussian_head)
         self.a2_rows: dict = {}
         self.a2_scenes: set[str] = set()
@@ -138,12 +139,34 @@ class ModelWrapperA2(ModelWrapperA1):
             k: v for k, v in checkpoint["state_dict"].items() if k.startswith(PREFIX)
         }
         checkpoint["a2_head_mode"] = self.a2_cfg.head_mode
+        checkpoint["a2_head_norm"] = self.a2_cfg.head_norm
+
+    def on_load_checkpoint(self, checkpoint) -> None:
+        # Lightning restores the optimizer from this dict afterwards; keep the configured eps on resume.
+        for state in checkpoint.get("optimizer_states", []):
+            for group in state["param_groups"]:
+                group["eps"] = self.a2_cfg.adam_eps
+
+    def configure_optimizers(self):
+        out = super().configure_optimizers()
+        for group in out["optimizer"].param_groups:
+            group["eps"] = self.a2_cfg.adam_eps
+        return out
 
     def on_before_optimizer_step(self, optimizer) -> None:
         super().on_before_optimizer_step(optimizer)
         scaler = getattr(self.trainer.precision_plugin, "scaler", None)
         if scaler is not None:  # only under 16-mixed
-            self.log("train/amp_scale", scaler.get_scale())
+            scale = scaler.get_scale()
+            self.log("train/amp_scale", scale)
+
+            # Healthy runs stay near init_scale (2^10); < 1 means every step has overflowed for ~10 steps.
+            # Far below (< 2^-128) the scaler lets NaN updates through, so stop here.
+            if scale < 1.0:
+                raise RuntimeError(f"Training diverged at step {self.global_step}: AMP loss scale {scale} < 1")
+        params = [p for p in self.parameters() if p.requires_grad]
+        if not torch.stack([torch.isfinite(p).all() for p in params]).all():
+            raise RuntimeError(f"Training diverged at step {self.global_step}: non-finite head weights")
 
     def on_validation_epoch_start(self) -> None:
         self.a2_val_image_done = False

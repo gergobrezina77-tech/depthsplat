@@ -63,3 +63,19 @@ def test_accumulate_grad_batches():
     assert load_approach2_cfg(OmegaConf.create({})).accumulate_grad_batches == 1
     cfg = load_approach2_cfg(OmegaConf.create({"approach2": {"accumulate_grad_batches": 6}}))
     assert cfg.accumulate_grad_batches == 6
+
+
+def test_stability_defaults_keep_old_behavior():
+    cfg = load_approach2_cfg(OmegaConf.create({}))
+    assert cfg.head_norm is False and cfg.adam_eps == 1e-8
+
+
+@pytest.mark.parametrize("experiment,approach2", [("re10k", "re10k_small"), ("dl3dv", "dl3dv_small")])
+def test_a2_configs_enable_stability_fixes(experiment, approach2):
+    with hydra.initialize(version_base=None, config_path=CONFIG_PATH):
+        cfg_dict = hydra.compose(
+            config_name="main",
+            overrides=[f"+experiment={experiment}", f"+approach2={approach2}"],
+        )
+    cfg = load_approach2_cfg(cfg_dict)
+    assert cfg.head_norm is True and cfg.adam_eps == 1e-6

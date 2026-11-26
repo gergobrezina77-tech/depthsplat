@@ -13,13 +13,20 @@ from .config import Approach2Cfg, load_approach2_cfg
 from .model_wrapper_a2 import PREFIX, ModelWrapperA2
 
 
-def check_head_mode(ckpt: dict, head_mode: str, path: str) -> None:
-    # Checkpoints written before refine mode have no "a2_head_mode" key and are score-mode.
+def check_head_mode(ckpt: dict, head_mode: str, head_norm: bool, path: str) -> None:
+    # Checkpoints written before refine mode have no "a2_head_mode" key and are score-mode;
+    # those written before head_norm have no "a2_head_norm" key and no norm.
     ckpt_mode = ckpt.get("a2_head_mode", "score")
     if ckpt_mode != head_mode:
         raise ValueError(
             f"Head checkpoint {path} was trained in head_mode={ckpt_mode!r}, "
             f"but head_mode={head_mode!r} was requested"
+        )
+    ckpt_norm = ckpt.get("a2_head_norm", False)
+    if ckpt_norm != head_norm:
+        raise ValueError(
+            f"Head checkpoint {path} was trained with head_norm={ckpt_norm}, "
+            f"but head_norm={head_norm} was requested (set approach2.head_norm={str(ckpt_norm).lower()})"
         )
 
 
@@ -71,7 +78,7 @@ def build_wrapper_a2(
 
     if a2_cfg.head_ckpt is not None:
         head_ckpt = torch.load(a2_cfg.head_ckpt, map_location="cpu")
-        check_head_mode(head_ckpt, a2_cfg.head_mode, str(a2_cfg.head_ckpt))
+        check_head_mode(head_ckpt, a2_cfg.head_mode, a2_cfg.head_norm, str(a2_cfg.head_ckpt))
         head_state = head_ckpt["state_dict"]
         head_state = {
             k[len(PREFIX):]: v for k, v in head_state.items() if k.startswith(PREFIX)

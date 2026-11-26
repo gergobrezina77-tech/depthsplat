@@ -3,12 +3,16 @@ import torch.nn.functional as F
 from torch import nn
 
 
-def _double_conv(c_in: int, c_out: int) -> nn.Sequential:
-    # Two 3x3 convs with GELU.
-    return nn.Sequential(
-        nn.Conv2d(c_in, c_out, 3, padding=1), nn.GELU(),
-        nn.Conv2d(c_out, c_out, 3, padding=1), nn.GELU(),
-    )
+def _double_conv(c_in: int, c_out: int, norm: bool) -> nn.Sequential:
+    # Two 3x3 convs with GELU; norm=True puts a GroupNorm after each conv so scale changes cannot compound.
+    # Without norm the layer indices stay those of the checkpoints trained before.
+    layers = []
+    for c in (c_in, c_out):
+        layers.append(nn.Conv2d(c, c_out, 3, padding=1))
+        if norm:
+            layers.append(nn.GroupNorm(8, c_out))
+        layers.append(nn.GELU())
+    return nn.Sequential(*layers)
 
 
 class ScoreHead(nn.Module):
@@ -20,6 +24,7 @@ class ScoreHead(nn.Module):
         channels: list[int] = [32, 64, 96, 128],
         out_channels: int = 1,
         zero_init_channels: int = 0,
+        norm: bool = False,
     ):
         super().__init__()
         self.num_levels = len(channels)
@@ -30,14 +35,14 @@ class ScoreHead(nn.Module):
             nn.GELU(),
         )
         # Encoder levels at 1, 1/2, 1/4, 1/8; stride-2 convs go between them.
-        self.enc = nn.ModuleList(_double_conv(c, c) for c in channels)
+        self.enc = nn.ModuleList(_double_conv(c, c, norm) for c in channels)
         self.down = nn.ModuleList(
             nn.Conv2d(channels[i], channels[i + 1], 3, stride=2, padding=1)
             for i in range(self.num_levels - 1)
         )
         # Decoder: bilinear upsample, concat skip, two convs.
         self.dec = nn.ModuleList(
-            _double_conv(channels[i + 1] + channels[i], channels[i])
+            _double_conv(channels[i + 1] + channels[i], channels[i], norm)
             for i in range(self.num_levels - 1)
         )
         self.out = nn.Conv2d(channels[0], out_channels, 1)

@@ -15,6 +15,10 @@ approach2:
   precision: "32"
   accumulate_grad_batches: 1
   logger: both  # tensorboard, wandb or both
+  # Stability fixes after the DL3DV NaN run (docs/experiments/2026-11-26-a2-dl3dv-nan-divergence.md).
+  # Heads trained before need approach2.head_norm=false.
+  head_norm: true
+  adam_eps: 1.e-6
 
 model:
   encoder:
