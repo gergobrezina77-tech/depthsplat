@@ -17,7 +17,7 @@ approach2:
   head_mode: score
   precision: "32"
   accumulate_grad_batches: 1
-  logger: tensorboard  # tensorboard, wandb or both
+  logger: both  # tensorboard, wandb or both
 
 model:
   encoder:
@@ -48,6 +48,8 @@ dataset:
     context_gap_warm_up_steps: 0
 
 wandb:
-  mode: disabled
+  entity: FelixGreg
+  project: depthsplat
+  mode: online  # offline: log locally, upload later with `wandb sync`
 
 output_dir: outputs/approach2/default

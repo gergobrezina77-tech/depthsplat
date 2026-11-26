@@ -8,9 +8,9 @@ from omegaconf import DictConfig
 from pytorch_lightning import Trainer
 from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 
-from ..approach1.tb_logger import TensorBoardImageLogger
 from ..global_cfg import set_cfg
 from .build import build_wrapper_a2, check_head_mode, trainer_precision_kwargs
+from .loggers import build_loggers
 from .val_data import build_val_loader
 
 
@@ -46,7 +46,7 @@ def train(cfg_dict: DictConfig) -> None:
         max_epochs=-1,
         accelerator="gpu",
         devices=1,
-        logger=TensorBoardImageLogger(save_dir=output_dir, name="tensorboard", version=""),
+        logger=build_loggers(cfg_dict, a2_cfg, output_dir),
         callbacks=callbacks,
         val_check_interval=cfg.trainer.val_check_interval,
         check_val_every_n_epoch=None,  # int interval counts training batches (= global steps without accumulation)

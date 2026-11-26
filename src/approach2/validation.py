@@ -3,6 +3,7 @@ import torch
 from ..evaluation.metrics import compute_psnr
 from ..misc.image_io import prep_image
 from ..visualization.layout import add_border, hcat
+from .loggers import log_image_all
 from .select import random_scores, select_top_k
 
 
@@ -43,7 +44,8 @@ def budget_validation_step(wrapper, batch) -> None:
         return
     # First target view: GT | k=1 | smallest k.
     grid = hcat(rgb_gt[0], k_full[0], renders[min(budgets)][0])
-    wrapper.logger.log_image(
+    log_image_all(
+        wrapper,
         "comparison", [prep_image(add_border(grid))], step=wrapper.global_step,
         caption=batch["scene"],
     )

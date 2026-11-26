@@ -29,6 +29,15 @@ def test_yaml_composes():
     assert cfg_dict.model.encoder.supervise_intermediate_depth is False
     assert cfg_dict.model.encoder.return_depth is True
     assert load_approach2_cfg(cfg_dict).eval_budgets == [0.05, 0.1, 0.25, 0.5, 1.0]
+    assert load_approach2_cfg(cfg_dict).logger == "both" and cfg_dict.wandb.mode == "online"
+    assert (cfg_dict.wandb.entity, cfg_dict.wandb.project) == ("FelixGreg", "depthsplat")
+
+
+def test_dl3dv_yaml_logs_to_wandb():
+    with hydra.initialize(version_base=None, config_path=CONFIG_PATH):
+        cfg_dict = hydra.compose(config_name="main", overrides=["+experiment=dl3dv", "+approach2=dl3dv_small"])
+    assert load_approach2_cfg(cfg_dict).logger == "both" and cfg_dict.wandb.mode == "online"
+    assert (cfg_dict.wandb.entity, cfg_dict.wandb.project) == ("FelixGreg", "depthsplat")
 
 
 def test_new_keys_defaults():

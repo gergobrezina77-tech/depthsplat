@@ -19,7 +19,7 @@ def test_refine_validation_logs(built):  # noqa: F811
     logged = {}
     wrapper.log = lambda name, value, *a, **kw: logged.__setitem__(name, value)
     wrapper.on_validation_epoch_start()
-    with patch.object(type(wrapper), "logger", new_callable=PropertyMock, return_value=_LoggerStub()):
+    with patch.object(type(wrapper), "loggers", new_callable=PropertyMock, return_value=[_LoggerStub()]):
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16):
             budget_validation_step(wrapper, batch)
     for k in wrapper.a2_cfg.eval_budgets:
