@@ -91,30 +91,86 @@ likely cause is an Adam instability, amplified by the head's deep unnormalized c
 
 ## Adam Instability: The General Idea
 
-1. **Adam's update.** For each weight, Adam keeps two running averages: `m` of the gradient (momentum,
-   `beta1 = 0.9`) and `v` of the squared gradient (`beta2 = 0.999`). The update is
-   `lr * m / (sqrt(v) + eps)`.
-2. **Adam normalizes every weight separately.** Dividing by `sqrt(v)` (the weight's typical gradient size)
-   makes each step roughly `lr` in size, no matter whether that weight's gradients are large or tiny. This is
-   Adam's strength: slow layers learn as fast as busy ones.
-3. **Quiet weights get a tiny `v`.** If a weight receives almost no gradient for a long time, `v` shrinks
-   toward 0. It forgets slowly (half-life ~700 steps at `beta2 = 0.999`).
-4. **Then a small gradient looks huge.** A sudden gradient `g` that is much larger than the weight's history
-   raises `m` by `0.1 * g` and `v` by `0.001 * g^2`. Their ratio is ~3, so the step is ~3x `lr`, even if
-   `g` is tiny in absolute terms. Only the relative size counts.
-5. **Many quiet weights jump together.** When one spike reaches many such weights at once, all of them take
-   this maximum step at the same moment, each in the direction of its own gradient. Individually each step
-   is small; together they form one large, coordinated move of the whole network.
-6. **Gradient clipping does not help.** Clipping scales `g` down, but Adam divides it by its own size again,
-   so the step stays ~3x `lr`.
-7. **Momentum repeats the step.** `m` decays only by 0.9 per step, so the same move is applied ~10 more
-   times, even when the new gradients are small or zero.
-8. **Deep networks multiply the move.** A coordinated change in every layer multiplies through the layers:
-   the output can grow far faster than any single weight.
-9. **It can feed itself.** Worse outputs give a worse loss and new spikes, so the next step is again large.
-   In large language models this shows up as sudden "loss spikes" (Molybog et al. 2023).
-10. **`eps` is the only floor.** If `sqrt(v)` is far below `eps`, the step shrinks. With the default
-    `eps = 1e-8` the floor sits below almost every `sqrt(v)`, so it protects nothing.
+### The formula
+
+AdamW (as in `torch.optim.AdamW`) runs these four lines at every optimizer step `t`, separately for every
+single weight `θ`:
+
+```
+g_t  = dLoss/dθ                                   gradient of this step (after unscale and clip)
+m_t  = β1 · m_{t-1} + (1 - β1) · g_t              1st moment: running mean of g     ("exp_avg")
+v_t  = β2 · v_{t-1} + (1 - β2) · g_t²             2nd moment: running mean of g²    ("exp_avg_sq")
+θ_t  = θ_{t-1} - lr·λ·θ_{t-1} - lr · m̂_t / (sqrt(v̂_t) + eps)
+```
+
+`m̂_t = m_t / (1 - β1^t)` and `v̂_t = v_t / (1 - β2^t)` are bias corrections for the first steps. After a
+few thousand steps they are ~1 (at `t = 2,659`: 1.00 and 0.93), so below `m̂ ≈ m` and `v̂ ≈ v`.
+
+### What each variable does
+
+| Variable | Meaning | Our value | Role in the instability |
+|---|---|---|---|
+| `g` | gradient of this step | normal 0.053 (total norm), spike 0.82 | the trigger: a gradient much larger than this weight's history |
+| `m` | momentum: average of recent `g` (memory ~10 steps) | | sets the step **direction**; keeps pushing after `g` is gone |
+| `v` | average of recent `g²` (memory ~1,000 steps) | median 9.8e-13 | sets the step **scale**: the yardstick "how big is a normal `g` for this weight" |
+| `sqrt(v)` | typical gradient size of this weight | deep layers 4.5e-7 to 7.5e-6 | the denominator; when tiny, any `g` looks huge |
+| `m / sqrt(v)` | step in units of `lr` | normal ~0.23, spike up to 3.16 | the actual amplifier: jumps ~13x on a spike |
+| `β1` | how slowly `m` forgets | 0.9 | `1 - β1 = 0.1`: a spike enters `m` at 10% and stays ~10 steps |
+| `β2` | how slowly `v` forgets | 0.999 | `1 - β2 = 0.001`: a spike enters `v` at only 0.1%, so the yardstick reacts too slowly |
+| `eps` | floor of the denominator | 1e-8 | could cap the step, but only if `sqrt(v)` were below ~`eps` |
+| `lr` | step size | 2.95e-4 | multiplies everything; was near its OneCycle peak |
+| `λ` | weight decay | 0.01 | `lr·λ·θ` ≈ 3e-7 per step: negligible here |
+
+### The deduction
+
+1. **The step size is `lr · m / sqrt(v)`, not `lr · g`.** Adam divides the gradient average `m` by the
+   gradient size `sqrt(v)`. The absolute size of `g` cancels; only the ratio counts. This is Adam's
+   strength: a layer with tiny gradients learns as fast as one with large gradients.
+2. **In normal training the ratio is small.** Normal gradients are noisy: their signs flip from step to step,
+   so `m` (the average) mostly cancels out, while `v` (the average of the *squares*) does not. For pure noise,
+   `|m| / sqrt(v)` ≈ `sqrt((1-β1)/(1+β1))` ≈ 0.23: each weight moves ~0.23 `lr` per step, in random
+   directions that mostly cancel over time.
+3. **Quiet weights get a tiny `v`.** A weight that receives tiny gradients for a long time gets a tiny `v`,
+   because `v` simply averages `g²`. Nothing wrong yet: the ratio in step 2 does not depend on the size.
+4. **A spike makes the ratio saturate.** Let `r = |g| / sqrt(v_old)` be how many times larger the new gradient
+   is than this weight's usual gradient. Assume `m_old ≈ 0` (noise). Then the new step in units of `lr` is
+
+   ```
+   m / sqrt(v) = 0.1·g / sqrt(0.999·v_old + 0.001·g²)  =  0.1·r / sqrt(0.999 + 0.001·r²)
+   ```
+
+   | `r` (spike vs. history) | 1 | 3 | 10 | 30 | 100 | ∞ |
+   |---|---|---|---|---|---|---|
+   | step (x `lr`) | 0.10 | 0.30 | 0.95 | 2.18 | 3.02 | 3.16 = `0.1/sqrt(0.001)` |
+
+   The cause is the mismatch of `1 - β1 = 0.1` and `1 - β2 = 0.001`: the numerator `m` takes in 10% of the
+   spike at once, the denominator `v` only 0.1%. So for one step the yardstick `sqrt(v)` still says "gradients
+   here are tiny", while `m` already contains a large gradient. The step jumps to ~3 `lr`, ~13x the normal
+   0.23 `lr`, and it points in a consistent direction (that of the spike) instead of a random one.
+5. **Many quiet weights jump together.** One spike reaches all weights through the same backward pass. Every
+   weight with a large `r` takes this ~3 `lr` step at the same moment, each along its own gradient. One step
+   per weight is small, but together they form one large, coordinated move of the whole network.
+6. **Gradient clipping barely helps.** Clipping scales the whole `g` by a factor `c ≤ 1`, so `r` becomes
+   `c·r`. The history `v_old` was built from small, unclipped gradients, so it stays tiny. With `r = 100` and
+   `c = 0.6` the step is still 2.8 `lr` (`r = 60`). Clipping protects plain SGD (`step = lr·g`), not Adam.
+7. **Momentum repeats the step.** If `g` drops to 0 after the spike, `m` shrinks by `β1 = 0.9` per step and
+   `v` by only `β2 = 0.999`. So the step after `k` more steps is still ~`3.16 · 0.9^k` `lr`. Summed up, one
+   spike moves each weight by ~32 `lr` in total (`3.16 / (1 - 0.9)`), and ~2/3 of that comes *after* the
+   spike step itself.
+8. **Deep networks multiply the move.** If every one of `L` stacked layers changes its output by a factor
+   `(1 + δ)` in a coordinated direction, the network output changes by ~`(1 + δ)^L`. For `L = 14`:
+   `δ = 0.1` gives 3.8x, `δ = 0.3` gives 39x. A normalization layer divides each layer's output by its own
+   scale and so resets this product; a layer without normalization passes it on.
+   This is idealized: not every coordinated change multiplies. Scaling all hidden convs of our head by 1.5
+   changes its output only 1.75x (GELU and the stem `GroupNorm` absorb part). What multiplies is a change
+   along the gradient, i.e. each weight moved in the direction that grows the output, which is the direction
+   of a spike step. Measured in the table under Fixes.
+9. **It can feed itself.** A bad output gives a large loss and a new spike, and the next step is again
+   ~3 `lr`. In large language models this shows up as sudden "loss spikes" (Molybog et al. 2023).
+10. **`eps` is the only floor.** The denominator is `sqrt(v) + eps`. If `sqrt(v)` is much larger than `eps`,
+    `eps` does nothing. If `eps` is at least as large as the quiet weights' `sqrt(v)`, the step becomes
+    `lr · m / eps`, which is small for small `m`: quiet weights then move slowly again, as in plain SGD.
+    The default `eps = 1e-8` sits below almost every `sqrt(v)`, so it protects nothing.
 
 ## Adam Instability in Our Run
 
@@ -134,7 +190,8 @@ Steps 1-5 are measured; steps 6-8 are the inference this report rests on (not ye
 5. **The spike.** `train/grad_norm` at step 2,659 is 0.82, ~16x the usual 0.053 (median of steps
    1,500-2,700). The deep layers, compared with their own tiny history, saw an even larger jump.
 6. **All weights jump together (general steps 4-6).** Each weight then moves by up to ~3 x 2.95e-4 ≈ 9e-4,
-   all at once and coordinated. Clip 0.5 changes nothing, because Adam rescales the clipped gradient.
+   all at once and coordinated. Clip 0.5 scales the spike only by `c = 0.5 / 0.82 = 0.61`, which leaves
+   weights with a large `r` near the maximum step (general step 6).
 7. **The head's depth multiplies it (general step 8).** About 14 conv + GELU layers without normalization
    follow the stem's single `GroupNorm`. CPU test from the step-2,000 weights with steps of exactly this size,
    pointed in the worst direction: 2.2x output after 2 steps, 8.6x after 5, 1e6x after 10. Random directions:
@@ -167,6 +224,33 @@ Steps 1-5 are measured; steps 6-8 are the inference this report rests on (not ye
 | 4 | Bound the output, e.g. `delta = c * tanh(out / c)` | Damage (step 2) | Small; can limit corrections |
 
 Recommended: 1 + 2 + 3.
+
+**Implemented 2026-11-26 (1 + 2 + 3).** On by default in `config/approach2/{re10k,dl3dv}_small.yaml`:
+
+- `approach2.head_norm=true`: `GroupNorm(8, c)` after every conv of the double convs
+  (`src/approach2/score_head.py`), +2,048 params. Checkpoints store `a2_head_norm`; heads trained before
+  have none and need `approach2.head_norm=false` (`check_head_mode` in `src/approach2/build.py` says so).
+- `approach2.adam_eps=1e-6`: set in `ModelWrapperA2.configure_optimizers`, and in `on_load_checkpoint` so a
+  resumed run uses it instead of the eps saved with the optimizer state.
+- Safety net in `ModelWrapperA2.on_before_optimizer_step`: raises `RuntimeError` (job log `exit=1`) when the
+  AMP loss scale drops below 1 or any head weight is non-finite. In this run the scale (128 at step 2,679,
+  halving every step) fell below 1 at about step 2,687, ~140 steps before the NaN update.
+- Tests: `tests/approach2/test_stability.py`, plus new cases in `test_score_head.py` and `test_config.py`.
+
+CPU check of fix 1 (`nan_debug/review/rv/amp_norm.py` → `amp_norm.out`, same method as `amp.out`; the unit
+test `test_norm_stops_amplification_through_the_layers` checks the same on a smaller input): every weight moved by 9.3e-4 per step in the direction that grows the output, growth of mean
+`|delta|`:
+
+| Head | 1 step | 5 steps | 10 steps | 20 steps |
+|---|---|---|---|---|
+| step-2,000 weights, no norm | 1.43x | 7.95x | 8.2e5x | 4.3e12x |
+| step-2,000 weights + `GroupNorm` | 1.65x | 2.78x | 3.66x | 5.15x |
+| random init, no norm | 1.04x | 615x | 2.8e8x | 1.6e14x |
+| random init + `GroupNorm` | 1.11x | 1.8x | 2.16x | 2.82x |
+
+With norm the growth is roughly linear in the steps instead of exponential. The "+ `GroupNorm`" rows put the
+trained conv weights into the norm head unchanged (fresh norm layers), so they show the architecture, not a
+trained norm head.
 
 ## Next Step
 
