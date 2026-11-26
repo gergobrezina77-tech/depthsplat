@@ -8,6 +8,7 @@ import torch
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+NO_WANDB = "wandb.mode=disabled"  # the A2 configs log online; tests must not upload runs
 
 
 @pytest.fixture(scope="module")
@@ -15,7 +16,7 @@ def score_ckpt(tmp_path_factory):
     out = tmp_path_factory.mktemp("score") / "train"
     subprocess.run(
         [
-            "scripts/a2_overfit.sh", str(out),
+            "scripts/a2_overfit.sh", str(out), NO_WANDB,
             "trainer.max_steps=4",
             "trainer.val_check_interval=2",
             "checkpointing.every_n_train_steps=4",
@@ -30,13 +31,14 @@ def score_ckpt(tmp_path_factory):
 def test_train_smoke(score_ckpt):
     assert list((score_ckpt / "checkpoints").glob("*.ckpt"))
     assert list((score_ckpt / "tensorboard").rglob("events.out.tfevents.*"))
+    assert not (score_ckpt / "wandb").exists()
 
 
 def test_resume_mode_mismatch_fails(score_ckpt, tmp_path):
     ckpt = next((score_ckpt / "checkpoints").glob("*.ckpt"))
     proc = subprocess.run(
         [
-            "scripts/a2_overfit.sh", str(tmp_path / "train"),
+            "scripts/a2_overfit.sh", str(tmp_path / "train"), NO_WANDB,
             "trainer.max_steps=4",
             "data_loader.train.batch_size=1",
             "approach2.head_mode=refine",
@@ -54,7 +56,7 @@ def test_train_smoke_refine_fp16(tmp_path):
     out = tmp_path / "train"
     subprocess.run(
         [
-            "scripts/a2_overfit.sh", str(out),
+            "scripts/a2_overfit.sh", str(out), NO_WANDB,
             "trainer.max_steps=10",  # train.py logs every 10 steps; fewer logs no train scalars
             "trainer.val_check_interval=5",
             "checkpointing.every_n_train_steps=10",
