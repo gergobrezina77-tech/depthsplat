@@ -29,6 +29,11 @@ def train(cfg_dict: DictConfig) -> None:
     n_total = sum(p.numel() for p in wrapper.parameters())
     print(f"Trainable params: {n_train:,} / {n_total:,}")
 
+    # Lightning counts an int val_check_interval in training batches; ours counts optimizer steps.
+    val_check_interval = cfg.trainer.val_check_interval
+    if isinstance(val_check_interval, int):
+        val_check_interval *= a2_cfg.accumulate_grad_batches
+
     callbacks = [
         LearningRateMonitor("step", True),
         ModelCheckpoint(
@@ -48,8 +53,8 @@ def train(cfg_dict: DictConfig) -> None:
         devices=1,
         logger=build_loggers(cfg_dict, a2_cfg, output_dir),
         callbacks=callbacks,
-        val_check_interval=cfg.trainer.val_check_interval,
-        check_val_every_n_epoch=None,  # int interval counts training batches (= global steps without accumulation)
+        val_check_interval=val_check_interval,
+        check_val_every_n_epoch=None,
         enable_progress_bar=True,
         log_every_n_steps=10,  # Lightning default 50 hides train curves on short runs
         gradient_clip_val=cfg.trainer.gradient_clip_val,

@@ -1,10 +1,13 @@
 import torch
 
 from ..evaluation.metrics import compute_psnr
+from ..model.decoder.decoder import DecoderOutput
 from ..misc.image_io import prep_image
 from ..visualization.layout import add_border, hcat
 from .loggers import log_image_all
 from .select import random_scores, select_top_k
+
+VAL_LOSS_KS = 5  # budgets of the validation loss, spread like the training k
 
 
 @torch.no_grad()
@@ -32,6 +35,17 @@ def budget_validation_step(wrapper, batch) -> None:
             wrapper.log(f"val/psnr@{k}", psnr)
             wrapper.log(f"val/psnr_minus_random@{k}", psnr - psnr_rand)
 
+        # Validation loss: the training loss (hard top-k instead of the Gumbel mask) averaged over a fixed
+        # k grid that matches training's k ~ U[k_min, k_max].
+        cfg = wrapper.a2_cfg
+        losses = []
+        for j in range(VAL_LOSS_KS):
+            k = cfg.k_min + (cfg.k_max - cfg.k_min) * (j + 0.5) / VAL_LOSS_KS
+            kept = select_top_k(gaussians, s, k)
+            color = wrapper._render(kept, batch).color
+            losses.append(wrapper._photo_loss(DecoderOutput(color, None), batch, kept))
+        wrapper.log("loss/val", torch.stack(losses).mean())
+
         k_full = renders[1.0] if 1.0 in renders else wrapper._render(gaussians, batch).color[0]
         # Score mode keeps the frozen Gaussians, so its full set is the frozen render.
         rgb_frozen = wrapper._render(frozen, batch).color[0] if refine else k_full
@@ -44,6 +58,10 @@ def budget_validation_step(wrapper, batch) -> None:
     scene = wrapper.a2_cfg.val_image_scene
     if wrapper.a2_val_image_done or (scene is not None and batch["scene"][0] != scene):
         return
+    # With val_image_every, one image per interval (the first validation in it).
+    every, last = wrapper.a2_cfg.val_image_every, wrapper.a2_last_image_step
+    if every > 0 and last is not None and wrapper.global_step // every == last // every:
+        return
     # First target view: GT | frozen DepthSplat | head at every budget, largest k first.
     grid = hcat(rgb_gt[0], rgb_frozen[0], *(renders[k][0] for k in sorted(budgets, reverse=True)))
     log_image_all(
@@ -52,3 +70,4 @@ def budget_validation_step(wrapper, batch) -> None:
         caption=batch["scene"],
     )
     wrapper.a2_val_image_done = True
+    wrapper.a2_last_image_step = wrapper.global_step

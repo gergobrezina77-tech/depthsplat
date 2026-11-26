@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import PropertyMock, patch
 
 import pytest
 import torch
@@ -105,3 +106,26 @@ def test_head_norm_mismatch_raises(saved, requested, ok):
     else:
         with pytest.raises(ValueError, match="head_norm"):
             check_head_mode(ckpt, "refine", requested, "x.ckpt")
+
+
+class _MetricsStub:
+    def __init__(self):
+        self.rows = []
+
+    def log_metrics(self, metrics, step=None):
+        self.rows.append((step, metrics))
+
+
+def test_train_loss_is_the_mean_of_each_10_step_window(wrapper):
+    stub = _MetricsStub()
+    wrapper.a2_loss_window, wrapper.a2_loss_sum, wrapper.a2_loss_count = 0, 0.0, 0
+    # Two batches per optimizer step (accumulation), steps 0..21.
+    feed = [(step, float(step)) for step in range(22) for _ in range(2)]
+    try:
+        with patch.object(type(wrapper), "loggers", new_callable=PropertyMock, return_value=[stub]):
+            for step, loss in feed:
+                wrapper._trainer = SimpleNamespace(global_step=step)
+                wrapper._log_train_loss(torch.tensor(loss))
+    finally:
+        wrapper._trainer = None
+    assert [(step, round(float(m["loss/train"]), 6)) for step, m in stub.rows] == [(9, 4.5), (19, 14.5)]

@@ -13,9 +13,12 @@ def build_loggers(cfg_dict: DictConfig, a2_cfg: Approach2Cfg, output_dir: Path) 
     # TensorBoard stays first: Lightning's `trainer.logger` is the first logger.
     loggers: list[Logger] = []
     if a2_cfg.logger in ("tensorboard", "both"):
-        loggers.append(TensorBoardImageLogger(
+        tb = TensorBoardImageLogger(
             save_dir=output_dir, name="tensorboard", version="", default_hp_metric=False,
-        ))
+        )
+        # "Custom Scalars" tab: training and validation loss in one chart.
+        tb.experiment.add_custom_scalars({"loss": {"train vs val": ["Multiline", ["loss/train", "loss/val"]]}})
+        loggers.append(tb)
     if a2_cfg.logger in ("wandb", "both"):
         wb = cfg_dict.wandb
         tags = [*(wb.get("tags") or []), "a2", a2_cfg.head_mode, f"{cfg_dict.dataset.view_sampler.num_context_views}v"]

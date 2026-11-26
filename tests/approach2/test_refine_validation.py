@@ -61,6 +61,7 @@ def test_refine_validation_uses_frozen_for_reference(built, monkeypatch):  # noq
             bias.copy_(saved)
     n = len(wrapper.a2_cfg.eval_budgets)
     assert len(frozen_outs) == 1
-    assert len(cut_inputs) == 2 * n
+    # Per budget: head cut + frozen random cut; plus the validation-loss cuts of the corrected set.
+    assert len(cut_inputs) == 2 * n + val.VAL_LOSS_KS
     assert sum(g is frozen_outs[0] for g in cut_inputs) == n
     assert abs(float(logged["val/psnr_full_minus_frozen"])) > 0.05

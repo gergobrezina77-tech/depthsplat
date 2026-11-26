@@ -13,6 +13,7 @@ from .refine import DepthCapture, RefineHook, gaussians_fp32, wrap_adapter_fp32
 from .score_head import ScoreHead
 
 PREFIX = "score_head."
+TRAIN_LOSS_WINDOW = 10  # optimizer steps averaged into one loss/train point
 
 
 class ModelWrapperA2(ModelWrapperA1):
@@ -61,6 +62,8 @@ class ModelWrapperA2(ModelWrapperA1):
         self.strict_loading = False  # head-only checkpoints lack the frozen DepthSplat keys
         self.a2_oom_skips = {"forward": 0, "backward": 0, "val": 0}
         self.a2_last_scenes = None
+        self.a2_last_image_step = None
+        self.a2_loss_window, self.a2_loss_sum, self.a2_loss_count = 0, 0.0, 0
 
     def scores(self, batch, timings: dict | None = None):
         # batch is already shimmed. Score mode: DepthSplat runs without grad, only the head gets gradients.
@@ -192,6 +195,8 @@ class ModelWrapperA2(ModelWrapperA1):
             loss = masked_training_step(self, batch)
         except torch.OutOfMemoryError:
             pass
+        if loss is not None:
+            self._log_train_loss(loss)
         if loss is None:
             self._oom_skip("forward")
 
@@ -199,6 +204,20 @@ class ModelWrapperA2(ModelWrapperA1):
             loss = sum(p.sum() for p in self.parameters() if p.requires_grad) * 0.0
         self._log_oom_skips()
         return loss
+
+    def _log_train_loss(self, loss) -> None:
+        # Mean loss of all batches in each TRAIN_LOSS_WINDOW-step window, at the window's last step. Written to the
+        # loggers directly: self.log keeps only the value of every 10th step.
+        w = TRAIN_LOSS_WINDOW
+        window = self.global_step // w
+        if window != self.a2_loss_window and self.a2_loss_count > 0:
+            mean = (self.a2_loss_sum / self.a2_loss_count).item()
+            for logger in self.loggers:
+                logger.log_metrics({"loss/train": mean}, step=self.a2_loss_window * w + w - 1)
+            self.a2_loss_sum, self.a2_loss_count = 0.0, 0
+        self.a2_loss_window = window
+        self.a2_loss_sum = self.a2_loss_sum + loss.detach()
+        self.a2_loss_count += 1
 
     def backward(self, loss, *args, **kwargs) -> None:
         # On OOM restore the head gradients accumulated so far, so the failed batch adds nothing.
