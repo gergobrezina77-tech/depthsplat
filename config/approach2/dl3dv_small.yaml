@@ -1,0 +1,52 @@
+# @package _global_
+
+# Approach 2 on DL3DV: frozen DepthSplat small trained on RE10K + DL3DV (4-10 views), run at 256x448.
+# Use with +experiment=dl3dv. Encoder settings follow the upstream README command for this checkpoint.
+approach2:
+  k_min: 0.01
+  k_max: 1.0
+  temperature: 1.0
+  head_channels: [32, 64, 96, 128]
+  eval_budgets: [0.05, 0.1, 0.25, 0.5, 1.0]
+  eval_methods: [score, random, opacity]
+  head_ckpt: null
+  val_root: /mnt/hdd/depthsplat/datasets/dl3dv_val10
+  # 6 views: the 4-10-view checkpoint is weak at 2 views (15.6 vs 18.9 dB frozen on these scenes)
+  val_index_path: assets/evaluation_index_a2_dl3dv_val10_6v.json
+  save_grids: false
+  head_mode: score
+  precision: "32"
+  accumulate_grad_batches: 1
+
+model:
+  encoder:
+    upsample_factor: 8
+    lowest_feature_resolution: 8
+    supervise_intermediate_depth: false
+    return_depth: true
+    gaussian_adapter:
+      gaussian_scale_max: 0.1
+
+checkpointing:
+  pretrained_model: /mnt/hdd/depthsplat/pretrained/depthsplat-gs-small-re10kdl3dv-448x768-randview4-10-c08188db.pth
+
+optimizer:
+  lr: 3.e-4
+
+trainer:
+  val_check_interval: 250  # int = global steps (train.py sets check_val_every_n_epoch=None)
+
+train:
+  no_viz_video: true
+  eval_model_every_n_val: 0
+
+dataset:
+  image_shape: [256, 448]
+  view_sampler:
+    # Use the full 20-50 frame context gap from step 0 (upstream warms up over 10k steps), as in re10k_small.
+    context_gap_warm_up_steps: 0
+
+wandb:
+  mode: disabled
+
+output_dir: outputs/approach2/default
