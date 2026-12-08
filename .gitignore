@@ -166,7 +166,7 @@ pretrained
 outputs
 output
 checkpoints
-
+tmp
 # local Claude Code config
 CLAUDE.md
 .mcp.json
