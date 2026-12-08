@@ -27,11 +27,14 @@ from .select import select_top_k
 
 BUDGETS = [1.0, 0.25, 0.1]
 NUM_FRAMES = 60
+FRAME_CHUNK = 10
 
 
 def save_ply(gaussians, extrinsics, path: Path) -> None:
     # Gaussians only carry world covariances; recover scale + rotation by eigendecomposition.
-    eigvals, eigvecs = torch.linalg.eigh(gaussians.covariances[0].double())
+    # Chunked: batched eigh needs an 8.9 GiB cuSOLVER workspace for 1.15M Gaussians (10 views).
+    chunks = [torch.linalg.eigh(c) for c in gaussians.covariances[0].double().split(2**18)]
+    eigvals, eigvecs = (torch.cat(t) for t in zip(*chunks))
     flip = torch.det(eigvecs) < 0
     eigvecs[flip, :, 0] *= -1
     scales = eigvals.clamp_min(1e-12).sqrt().float()
@@ -62,7 +65,12 @@ def export_step(wrapper, batch) -> None:
         for name, g in sets.items():
             g = gaussians_fp32(g)
             save_ply(g, ctx["extrinsics"][0, 0], out / "ply" / scene / f"{name}.ply")
-            color = wrapper.decoder.forward(g, extrinsics, intrinsics, near, far, (h, w), depth_mode=None).color[0]
+
+            # Frames in chunks: the rasterizer copies all Gaussians per view (60 x 1.15M OOMs at 10 views).
+            cams = zip(*(x.split(FRAME_CHUNK, dim=1) for x in (extrinsics, intrinsics, near, far)))
+            color = torch.cat([
+                wrapper.decoder.forward(g, e, i, n, f, (h, w), depth_mode=None).color[0] for e, i, n, f in cams
+            ])
             label = f"{name}  ({g.means.shape[1]:,} G)"
             panels.append([add_label(frame.clamp(0, 1), label) for frame in color])
     frames = [add_border(hcat(*row)) for row in zip(*panels)]
