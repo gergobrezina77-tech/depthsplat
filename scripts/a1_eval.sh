@@ -2,8 +2,10 @@
 
 # Budget eval of an Approach 1 checkpoint (frozen model by default).
 # Usage: scripts/a1_eval.sh [ckpt] [data_root] [index_json] [output_dir]
-CKPT=${1:-${CKPT:-/mnt/hdd/depthsplat/pretrained/depthsplat-gs-small-re10k-256x256-view2-cfeab6b1.pth}}
-ROOT=${2:-${ROOT:-/mnt/hdd/depthsplat/datasets/re10k_overfit5}}
+# DEPTHSPLAT_SHARED = shared storage root (docs/approach-2-inference.md).
+SHARED=${DEPTHSPLAT_SHARED:-/mnt/hdd/depthsplat}
+CKPT=${1:-${CKPT:-$SHARED/pretrained/depthsplat-gs-small-re10k-256x256-view2-cfeab6b1.pth}}
+ROOT=${2:-${ROOT:-$SHARED/datasets/re10k_overfit5}}
 INDEX=${3:-${INDEX:-$ROOT/evaluation_index.json}}
 OUT=${4:-${OUT:-outputs/approach1/eval}}
 
