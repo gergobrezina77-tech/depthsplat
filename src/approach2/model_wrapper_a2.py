@@ -1,3 +1,4 @@
+import random
 import time
 from pathlib import Path
 
@@ -173,6 +174,17 @@ class ModelWrapperA2(ModelWrapperA1):
 
     def on_validation_epoch_start(self) -> None:
         self.a2_val_image_done = False
+        self.a2_val_image_pending = None
+        self.a2_val_image_seen = 0
+
+        # val_image_scene=random: seeded with the step, so a rerun logs the same scenes.
+        self.a2_val_image_rng = random.Random(self.global_step)
+
+    def on_validation_epoch_end(self) -> None:
+        from .validation import log_pending_val_image
+
+        log_pending_val_image(self)
+        super().on_validation_epoch_end()
 
     def _oom_skip(self, kind: str) -> None:
         # Out-of-memory guard: count and report the skip, then free the cached blocks.

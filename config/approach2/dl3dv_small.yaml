@@ -13,7 +13,7 @@ approach2:
   val_root: /mnt/hdd/depthsplat/datasets/dl3dv_val10
   # 6 views: the 4-10-view checkpoint is weak at 2 views (15.6 vs 18.9 dB frozen on these scenes)
   val_index_path: assets/evaluation_index_a2_dl3dv_val10_6v.json
-  val_image_scene: 7705a2edd022de9da3f8cead677287645986e982d9247a21e1992859a59f8335  # 2nd val10 scene
+  val_image_scene: random  # random scene + target view per val image (seeded by step); or a scene key
   val_image_every: 1000  # optimizer steps; validation itself runs every trainer.val_check_interval steps
   save_grids: false
   head_mode: score

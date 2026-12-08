@@ -26,7 +26,7 @@ class Approach2Cfg:
     logger: str = "tensorboard"  # "tensorboard", "wandb" or "both"
     head_norm: bool = False  # GroupNorm in every head double conv (False = checkpoints before 2026-11-26)
     adam_eps: float = 1e-8  # AdamW eps; 1e-6 caps the steps of weights with tiny gradients
-    val_image_scene: str | None = None  # scene of the logged val comparison image; None = first val scene
+    val_image_scene: str | None = None  # val comparison image: scene, None = first val scene, "random" = random each val
     val_image_every: int = 0  # optimizer steps between val comparison images; 0 = every validation
 
 

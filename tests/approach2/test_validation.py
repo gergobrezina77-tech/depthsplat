@@ -1,9 +1,10 @@
+import random
 from unittest.mock import PropertyMock, patch
 
 import pytest
 import torch
 
-from src.approach2.validation import budget_validation_step
+from src.approach2.validation import budget_validation_step, log_pending_val_image
 from tests.approach2.test_wrapper import built  # noqa: F401
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
@@ -22,11 +23,16 @@ def test_budget_validation_step(built):  # noqa: F811
     logged = {}
     wrapper.log = lambda name, value, *a, **kw: logged.__setitem__(name, value)
     stub = _LoggerStub()
+    saved = wrapper.a2_cfg.val_image_scene
+    wrapper.a2_cfg.val_image_scene = None
     wrapper.on_validation_epoch_start()
-    with patch.object(type(wrapper), "loggers", new_callable=PropertyMock, return_value=[stub]):
-        # Unshimmed batch is not available here; the step shims itself and shim is idempotent.
-        budget_validation_step(wrapper, batch)
-        budget_validation_step(wrapper, batch)
+    try:
+        with patch.object(type(wrapper), "loggers", new_callable=PropertyMock, return_value=[stub]):
+            # Unshimmed batch is not available here; the step shims itself and shim is idempotent.
+            budget_validation_step(wrapper, batch)
+            budget_validation_step(wrapper, batch)
+    finally:
+        wrapper.a2_cfg.val_image_scene = saved
     for k in wrapper.a2_cfg.eval_budgets:
         assert f"val/psnr@{k}" in logged and f"val/psnr_minus_random@{k}" in logged
     assert len(stub.images) == 1
@@ -56,6 +62,39 @@ def test_comparison_image_columns_and_scene(built):  # noqa: F811
     n = 2 + len(wrapper.a2_cfg.eval_budgets)
     assert images[0].shape[1] == n * w + (n - 1) * 8 + 16
     assert caption == batch["scene"]
+
+
+def test_comparison_image_random_scene_and_view(built):  # noqa: F811
+    wrapper, batch = built
+    wrapper.log = lambda *a, **kw: None
+    stub = _LoggerStub()
+    saved = wrapper.a2_cfg.val_image_scene, wrapper.a2_last_image_step
+    wrapper.a2_cfg.val_image_scene, wrapper.a2_last_image_step = "random", None
+    picks = set()
+    try:
+        with patch.object(type(wrapper), "loggers", new_callable=PropertyMock, return_value=[stub]):
+            for seed in range(8):
+                wrapper.on_validation_epoch_start()
+                wrapper.a2_val_image_rng = random.Random(seed)
+                for _ in range(3):
+                    budget_validation_step(wrapper, batch)
+
+                # Reservoir: nothing is logged before the validation ends, then exactly one image.
+                assert len(stub.images) == seed
+                log_pending_val_image(wrapper)
+                assert len(stub.images) == seed + 1
+                picks.add(wrapper.a2_val_image_pick)
+                wrapper.a2_last_image_step = None
+    finally:
+        wrapper.a2_cfg.val_image_scene, wrapper.a2_last_image_step = saved
+    _, images, caption = stub.images[-1]
+    assert caption[0].startswith(batch["scene"][0])
+    w = batch["target"]["image"].shape[-1]
+    n = 2 + len(wrapper.a2_cfg.eval_budgets)
+    assert images[0].shape[1] == n * w + (n - 1) * 8 + 16
+
+    # 3 identical batches x target views: the seeds must not all pick the same candidate.
+    assert len(picks) > 1
 
 
 def test_comparison_image_only_every_n_steps(built):  # noqa: F811

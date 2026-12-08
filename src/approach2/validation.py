@@ -56,18 +56,38 @@ def budget_validation_step(wrapper, batch) -> None:
             )
 
     scene = wrapper.a2_cfg.val_image_scene
-    if wrapper.a2_val_image_done or (scene is not None and batch["scene"][0] != scene):
+    pick_random = scene == "random"
+    if wrapper.a2_val_image_done or (scene not in (None, "random") and batch["scene"][0] != scene):
         return
     # With val_image_every, one image per interval (the first validation in it).
     every, last = wrapper.a2_cfg.val_image_every, wrapper.a2_last_image_step
     if every > 0 and last is not None and wrapper.global_step // every == last // every:
         return
-    # First target view: GT | frozen DepthSplat | head at every budget, largest k first.
-    grid = hcat(rgb_gt[0], rgb_frozen[0], *(renders[k][0] for k in sorted(budgets, reverse=True)))
-    log_image_all(
-        wrapper,
-        "comparison", [prep_image(add_border(grid))], step=wrapper.global_step,
-        caption=batch["scene"],
-    )
+    view = 0
+    if pick_random:
+        # Reservoir sampling: the i-th val batch replaces the pick with probability 1/i, so every scene
+        # (and target view) is equally likely without knowing the number of val scenes.
+        wrapper.a2_val_image_seen += 1
+        rng = wrapper.a2_val_image_rng
+        if rng.random() * wrapper.a2_val_image_seen >= 1:
+            return
+        view = rng.randrange(rgb_gt.shape[0])
+        wrapper.a2_val_image_pick = (wrapper.a2_val_image_seen, view)
+
+    # GT | frozen DepthSplat | head at every budget, largest k first (fixed scene: first target view).
+    grid = hcat(rgb_gt[view], rgb_frozen[view], *(renders[k][view] for k in sorted(budgets, reverse=True)))
+    caption = [f"{batch['scene'][0]} target {view}"] if pick_random else batch["scene"]
+    wrapper.a2_val_image_pending = (prep_image(add_border(grid)), caption)
+    if not pick_random:
+        log_pending_val_image(wrapper)
+
+
+def log_pending_val_image(wrapper) -> None:
+    # Random mode logs at the end of the validation (wrapper.on_validation_epoch_end), when the pick is final.
+    if wrapper.a2_val_image_pending is None:
+        return
+    image, caption = wrapper.a2_val_image_pending
+    log_image_all(wrapper, "comparison", [image], step=wrapper.global_step, caption=caption)
+    wrapper.a2_val_image_pending = None
     wrapper.a2_val_image_done = True
     wrapper.a2_last_image_step = wrapper.global_step
