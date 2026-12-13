@@ -18,6 +18,7 @@ def test_each_rung_changes_one_thing():
     for name, keys in EXPECTED_DIFF.items():
         prev = f"r{int(name[1]) - 1}"
         a, b = rung(prev).approach3, rung(name).approach3
+        assert set(a) == set(b), f"{prev} and {name} have different approach3 keys"
         assert {k for k in b if a[k] != b[k]} == keys
         assert rung(prev).approach2 == rung(name).approach2
 
