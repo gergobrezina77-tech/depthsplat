@@ -9,13 +9,14 @@ from .select import gumbel_topk_mask
 def masked_training_step(wrapper, batch):
     batch = wrapper.data_shim(batch)
     cfg = wrapper.a2_cfg
-    gaussians, s = wrapper.scores(batch)
+    # One continuous k per step, drawn before the encoder pass so a k-aware head sees it.
+    k = cfg.k_min + (cfg.k_max - cfg.k_min) * torch.rand(()).item()
+    gaussians, s = wrapper.scores(batch, k=k if wrapper.head_takes_k else None)
     n_total = s.shape[1]
 
     # Everything after the encoder and head runs in fp32 (autocast off).
     with torch.autocast("cuda", enabled=False):
-        # One continuous k per step; Gumbel top-k mask with straight-through gradients.
-        k = cfg.k_min + (cfg.k_max - cfg.k_min) * torch.rand(()).item()
+        # Gumbel top-k mask with straight-through gradients.
         m, m_hard = gumbel_topk_mask(s.float(), k, cfg.temperature)
         color = render_masked(wrapper.decoder, gaussians_fp32(gaussians), m.float(), batch["target"])
         output = DecoderOutput(color, None)

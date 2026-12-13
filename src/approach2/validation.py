@@ -14,20 +14,33 @@ VAL_LOSS_KS = 5  # budgets of the validation loss, spread like the training k
 def budget_validation_step(wrapper, batch) -> None:
     batch = wrapper.data_shim(batch)
     assert batch["target"]["image"].shape[0] == 1
-    gaussians, s = wrapper.scores(batch)
+    takes_k = wrapper.head_takes_k
+    if not takes_k:
+        gaussians, s = wrapper.scores(batch)
     refine = wrapper.a2_cfg.head_mode == "refine"
+    # The encoder passes below run under the caller's autocast, not the fp32 block.
+    amp = (torch.is_autocast_enabled(), torch.get_autocast_dtype("cuda"))
+
+    def get_pass(k: float):
+        # A k-aware head sees the budget, so every budget gets its own encoder pass.
+        if not takes_k:
+            return gaussians, s
+        with torch.autocast("cuda", enabled=amp[0], dtype=amp[1]):
+            return wrapper.scores(batch, k=k)
+
     # Refine mode: the random reference and the full-set comparison use the uncorrected Gaussians.
     # Encoder pass runs under the caller's autocast, like `scores`.
     frozen = wrapper.frozen_gaussians(batch) if refine else gaussians
     with torch.autocast("cuda", enabled=False):
-        b, g = s.shape
-        rand = random_scores(b, g, 0, s.device)
+        b, g = frozen.opacities.shape[:2]
+        rand = random_scores(b, g, 0, frozen.opacities.device)
         rgb_gt = batch["target"]["image"][0]
 
         budgets = wrapper.a2_cfg.eval_budgets
         renders = {}
         for k in budgets:
-            rgb = wrapper._render(select_top_k(gaussians, s, k), batch).color[0]
+            gaussians_k, s_k = get_pass(k)
+            rgb = wrapper._render(select_top_k(gaussians_k, s_k, k), batch).color[0]
             rgb_rand = wrapper._render(select_top_k(frozen, rand, k), batch).color[0]
             renders[k] = rgb
             psnr = compute_psnr(rgb_gt, rgb).mean()
@@ -41,12 +54,13 @@ def budget_validation_step(wrapper, batch) -> None:
         losses = []
         for j in range(VAL_LOSS_KS):
             k = cfg.k_min + (cfg.k_max - cfg.k_min) * (j + 0.5) / VAL_LOSS_KS
-            kept = select_top_k(gaussians, s, k)
+            gaussians_k, s_k = get_pass(k)
+            kept = select_top_k(gaussians_k, s_k, k)
             color = wrapper._render(kept, batch).color
             losses.append(wrapper._photo_loss(DecoderOutput(color, None), batch, kept))
         wrapper.log("loss/val", torch.stack(losses).mean())
 
-        k_full = renders[1.0] if 1.0 in renders else wrapper._render(gaussians, batch).color[0]
+        k_full = renders[1.0] if 1.0 in renders else wrapper._render(get_pass(1.0)[0], batch).color[0]
         # Score mode keeps the frozen Gaussians, so its full set is the frozen render.
         rgb_frozen = wrapper._render(frozen, batch).color[0] if refine else k_full
         if refine:

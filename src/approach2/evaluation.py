@@ -24,37 +24,52 @@ def budget_test_step(wrapper, batch) -> None:
     wrapper.a2_scenes.update(batch["scene"])
 
     with torch.no_grad():
+        budgets = wrapper.a2_cfg.eval_budgets
+        takes_k = wrapper.head_takes_k
         if not wrapper.a2_warm:  # untimed warm-up, once per process
-            wrapper.scores(batch)
+            wrapper.scores(batch, k=budgets[0] if takes_k else None)
             wrapper.a2_warm = True
-        timings: dict = {}
-        gaussians, s = wrapper.scores(batch, timings)
 
         renders = {}
-        b, g = s.shape
         methods = wrapper.a2_cfg.eval_methods
-        # method -> (Gaussians, scores). refine mode: the learned-head methods use the corrected
-        # Gaussians, random/opacity the frozen ones (built once per scene, only if requested).
-        method_inputs = {}
-        if wrapper.a2_cfg.head_mode == "refine":
-            method_inputs["refine"] = (gaussians, s)
-            method_inputs["refine_random"] = (gaussians, random_scores(b, g, 0, s.device))
-            method_inputs["refine_opacity"] = (gaussians, gaussians.opacities)
-            if "random" in methods or "opacity" in methods:
-                frozen = wrapper.frozen_gaussians(batch)
-                method_inputs["random"] = (frozen, random_scores(b, g, 0, s.device))
-                method_inputs["opacity"] = (frozen, frozen.opacities)
+        refine = wrapper.a2_cfg.head_mode == "refine"
+        # Frozen Gaussians for random/opacity (refine mode), built once per scene, only if requested.
+        need_frozen = refine and ("random" in methods or "opacity" in methods)
+        frozen = wrapper.frozen_gaussians(batch) if need_frozen else None
+
+        def build_inputs(k: float | None):
+            # One encoder pass (at budget k for a k-aware head) -> (method -> (Gaussians, scores), timings).
+            # refine mode: the learned-head methods use the corrected Gaussians, random/opacity the frozen ones.
+            timings: dict = {}
+            gaussians, s = wrapper.scores(batch, timings, k)
+            b, g = s.shape
+            method_inputs = {}
+            if refine:
+                method_inputs["refine"] = (gaussians, s)
+                method_inputs["refine_random"] = (gaussians, random_scores(b, g, 0, s.device))
+                method_inputs["refine_opacity"] = (gaussians, gaussians.opacities)
+                if frozen is not None:
+                    method_inputs["random"] = (frozen, random_scores(b, g, 0, s.device))
+                    method_inputs["opacity"] = (frozen, frozen.opacities)
+            else:
+                method_inputs["score"] = (gaussians, s)
+                method_inputs["random"] = (gaussians, random_scores(b, g, 0, s.device))
+                method_inputs["opacity"] = (gaussians, gaussians.opacities)
+            return method_inputs, timings, g
+
+        # A k-aware head gets one pass per budget; otherwise one pass serves every budget.
+        if takes_k:
+            passes = {k: build_inputs(k) for k in budgets}
         else:
-            method_inputs["score"] = (gaussians, s)
-            method_inputs["random"] = (gaussians, random_scores(b, g, 0, s.device))
-            method_inputs["opacity"] = (gaussians, gaussians.opacities)
+            passes = dict.fromkeys(budgets, build_inputs(None))
         # Selection, rendering and metrics run in fp32 (autocast reaches the rasterizer otherwise).
         with torch.autocast("cuda", enabled=False):
             for method in methods:
-                method_gaussians, method_scores = method_inputs[method]
-                method_gaussians = gaussians_fp32(method_gaussians)
-                method_scores = method_scores.float()
-                for k in wrapper.a2_cfg.eval_budgets:
+                for k in budgets:
+                    method_inputs, timings, g = passes[k]
+                    method_gaussians, method_scores = method_inputs[method]
+                    method_gaussians = gaussians_fp32(method_gaussians)
+                    method_scores = method_scores.float()
                     kept_gaussians = select_top_k(method_gaussians, method_scores, k)
                     output = wrapper.decoder.forward(
                         kept_gaussians,
