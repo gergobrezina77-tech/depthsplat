@@ -21,6 +21,7 @@ class Approach2Cfg:
     val_index_path: str = "assets/evaluation_index_a2_val10.json"
     save_grids: bool = False  # eval: write GT vs. method x budget image grids
     head_mode: str = "score"  # "score" or "refine"
+    head_arch: str = "unet"  # "unet" or "transformer" (transformer needs refine mode)
     precision: str = "32"  # "32" or "16-mixed"
     accumulate_grad_batches: int = 1  # batches per optimizer step
     logger: str = "tensorboard"  # "tensorboard", "wandb" or "both"
@@ -39,6 +40,10 @@ def load_approach2_cfg(cfg_dict: DictConfig) -> Approach2Cfg:
     cfg = from_dict(Approach2Cfg, data)
     if cfg.head_mode not in ("score", "refine"):
         raise ValueError(f"approach2.head_mode must be score or refine, got {cfg.head_mode!r}")
+    if cfg.head_arch not in ("unet", "transformer"):
+        raise ValueError(f"approach2.head_arch must be unet or transformer, got {cfg.head_arch!r}")
+    if cfg.head_arch == "transformer" and cfg.head_mode != "refine":
+        raise ValueError("approach2.head_arch=transformer requires approach2.head_mode=refine")
     if cfg.precision not in ("32", "16-mixed"):
         raise ValueError(f"approach2.precision must be 32 or 16-mixed, got {cfg.precision!r}")
     if cfg.logger not in ("tensorboard", "wandb", "both"):
