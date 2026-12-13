@@ -1,0 +1,20 @@
+# @package _global_
+
+# R3 vs R2: k also reaches the score blocks (k_target residual -> all).
+approach2:
+  head_mode: refine
+  precision: "16-mixed"
+  head_arch: transformer
+approach3:
+  dim: 128
+  depth: 4
+  heads: 4
+  patch: 8
+  stem_channels: 32
+  score_after: 2
+  mlp_ratio: 4
+  n_freqs: 16
+  max_views: 16
+  cond: token
+  k_target: all
+  scope: [per_view, per_view, per_view, per_view]

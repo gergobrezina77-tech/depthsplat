@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import torch
 from omegaconf import OmegaConf
@@ -5,12 +7,11 @@ from omegaconf import OmegaConf
 from src.approach3.config import load_approach3_cfg
 from src.approach3.head import TransformerHead
 
-RUNGS = {  # approach3 sections of R1-R5 (Task 4 turns these into config files)
-    "r1": {},
-    "r2": {"cond": "token", "k_target": "residual"},
-    "r3": {"cond": "token", "k_target": "all"},
-    "r4": {"cond": "adaln", "k_target": "all"},
-    "r5": {"cond": "adaln", "k_target": "all", "scope": ["per_view", "all_view"] * 2},
+ROOT = Path(__file__).parents[2]
+
+RUNGS = {  # approach3 sections of R1-R5, from the rung configs
+    n: OmegaConf.to_container(OmegaConf.load(ROOT / f"config/approach3/{n}.yaml").approach3)
+    for n in ["r1", "r2", "r3", "r4", "r5"]
 }
 SMALL = {"dim": 32, "heads": 4}  # CPU-sized; head dim 8
 

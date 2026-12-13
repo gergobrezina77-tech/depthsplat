@@ -1,0 +1,20 @@
+# @package _global_
+
+# R1: swaps the U-Net for the transformer head, no k input.
+approach2:
+  head_mode: refine
+  precision: "16-mixed"
+  head_arch: transformer
+approach3:
+  dim: 128
+  depth: 4
+  heads: 4
+  patch: 8
+  stem_channels: 32
+  score_after: 2
+  mlp_ratio: 4
+  n_freqs: 16
+  max_views: 16
+  cond: none
+  k_target: none
+  scope: [per_view, per_view, per_view, per_view]
