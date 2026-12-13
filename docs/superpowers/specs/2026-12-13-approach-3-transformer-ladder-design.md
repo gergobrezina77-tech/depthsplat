@@ -65,7 +65,9 @@ raw 37 ch + log-depth (38 ch, as A2)            [BV, 38, H, W]
 - **R2 (`k_target=residual`)**: blocks 1-2 run without `k` and a separate readout gives the score;
   blocks 3-4 add the budget token and give the residual. The ranking never sees `k`, so cuts stay
   nested. R1 uses the same two readouts with `k` off, so R1 → R2 only adds the token.
-- Sizes: d=128 gives ≈1.3M params, close to the 1.2M U-Net.
+- **All rungs R1-R5 share the two readouts** (score after block 2, residual after block 4);
+  `k_target` only chooses the blocks where `k` is active: none, blocks 3-4, or all blocks.
+- Sizes: d=128 gives ≈1.5M params (R4 with adaLN ≈1.9M), close to the 1.2M U-Net.
 - Attention runs through `F.scaled_dot_product_attention` forced to the memory-efficient backend
   (`sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION)`), so a silent fallback to the math kernel raises
   instead of using ~1 GB more per block. Checked on the 2080 Ti (torch 2.4.0, sm_75), fp16 fwd+bwd
