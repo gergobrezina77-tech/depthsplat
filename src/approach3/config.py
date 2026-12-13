@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-from dacite import from_dict
+from dacite import Config, from_dict
 from omegaconf import DictConfig, OmegaConf
 
 
@@ -32,17 +32,21 @@ class TransformerHeadCfg:
         return self.k_target != "none"
 
 
-def load_approach3_cfg(cfg_dict: DictConfig) -> TransformerHeadCfg:
-    # Reads the `approach3:` key; missing key falls back to defaults.
+def load_approach3_cfg(cfg_dict: DictConfig, required: bool = False) -> TransformerHeadCfg:
+    # Reads the `approach3:` key; missing key falls back to defaults unless required.
     sub = cfg_dict.get("approach3", None)
+    if sub is None and required:
+        raise ValueError("approach2.head_arch=transformer needs an approach3 section, e.g. +approach3=r1")
     data = {} if sub is None else OmegaConf.to_container(sub, resolve=True)
-    cfg = from_dict(TransformerHeadCfg, data)
+    cfg = from_dict(TransformerHeadCfg, data, config=Config(strict=True))
     if cfg.cond not in ("none", "token", "adaln"):
         raise ValueError(f"approach3.cond must be none, token or adaln, got {cfg.cond!r}")
     if cfg.k_target not in ("none", "residual", "all"):
         raise ValueError(f"approach3.k_target must be none, residual or all, got {cfg.k_target!r}")
     if (cfg.cond != "none") != (cfg.k_target != "none"):
         raise ValueError("approach3.cond and approach3.k_target must both be none or both be set")
+    if cfg.k_target == "residual" and cfg.score_after == cfg.depth:
+        raise ValueError("approach3.k_target=residual needs score_after < depth, else no block sees k")
     if len(cfg.scope) != cfg.depth:
         raise ValueError(f"approach3.scope needs one entry per block ({cfg.depth}), got {len(cfg.scope)}")
     if any(s not in ("per_view", "all_view") for s in cfg.scope):

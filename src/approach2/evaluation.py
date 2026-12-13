@@ -133,7 +133,7 @@ def write_budget_tables(wrapper, out_dir: Path) -> list[dict]:
                 "n_total": rows[0]["n_total"],
                 "scenes": n,
                 # head_time: score head only (added runtime); encode_time: DepthSplat encoder.
-                # Both are per scene, identical across methods/budgets (scored once per scene).
+                # Both are per scene; k-aware heads are timed once per budget, others once per scene.
                 "head_time": sum(r["head_time"] for r in rows) / n,
                 "encode_time": sum(r["encode_time"] for r in rows) / n,
             }

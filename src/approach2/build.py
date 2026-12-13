@@ -22,6 +22,14 @@ def check_head_mode(
     # Checkpoints written before refine mode have no "a2_head_mode" key and are score-mode;
     # those written before head_norm have no "a2_head_norm" key and no norm.
     head_mode, head_norm = a2_cfg.head_mode, a2_cfg.head_norm
+
+    # Checkpoints written before the transformer head have no "a2_head_arch" key and are U-Net.
+    ckpt_arch = ckpt.get("a2_head_arch", "unet")
+    if ckpt_arch != a2_cfg.head_arch:
+        raise ValueError(
+            f"Head checkpoint {path} was trained with head_arch={ckpt_arch!r}, "
+            f"but head_arch={a2_cfg.head_arch!r} was requested"
+        )
     ckpt_mode = ckpt.get("a2_head_mode", "score")
     if ckpt_mode != head_mode:
         raise ValueError(
@@ -35,13 +43,6 @@ def check_head_mode(
             f"but head_norm={head_norm} was requested (set approach2.head_norm={str(ckpt_norm).lower()})"
         )
 
-    # Checkpoints written before the transformer head have no "a2_head_arch" key and are U-Net.
-    ckpt_arch = ckpt.get("a2_head_arch", "unet")
-    if ckpt_arch != a2_cfg.head_arch:
-        raise ValueError(
-            f"Head checkpoint {path} was trained with head_arch={ckpt_arch!r}, "
-            f"but head_arch={a2_cfg.head_arch!r} was requested"
-        )
     if a3_cfg is not None:
         ckpt_a3 = ckpt.get("a3_head_cfg", {})
         for name, value in asdict(a3_cfg).items():
@@ -65,7 +66,7 @@ def build_wrapper_a2(
     # Mirrors src/approach1/build.py; DepthSplat is loaded from the pretrained checkpoint.
     cfg = load_typed_root_config(cfg_dict)
     a2_cfg = load_approach2_cfg(cfg_dict)
-    a3_cfg = load_approach3_cfg(cfg_dict) if a2_cfg.head_arch == "transformer" else None
+    a3_cfg = load_approach3_cfg(cfg_dict, required=True) if a2_cfg.head_arch == "transformer" else None
     enc_cfg = cfg.model.encoder
     if enc_cfg.supervise_intermediate_depth or not enc_cfg.return_depth:
         raise ValueError(

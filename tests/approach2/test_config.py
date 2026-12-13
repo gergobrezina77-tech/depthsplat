@@ -1,5 +1,6 @@
 import hydra
 import pytest
+from dacite.exceptions import UnexpectedDataError
 from hydra.core.global_hydra import GlobalHydra
 from omegaconf import OmegaConf
 
@@ -57,6 +58,11 @@ def test_logger_default():
 def test_rejects_unknown_values(key, value):
     with pytest.raises(ValueError):
         load_approach2_cfg(OmegaConf.create({"approach2": {key: value}}))
+
+
+def test_unknown_key_raises():
+    with pytest.raises(UnexpectedDataError):
+        load_approach2_cfg(OmegaConf.create({"approach2": {"head_ach": "transformer"}}))
 
 
 def test_accumulate_grad_batches():

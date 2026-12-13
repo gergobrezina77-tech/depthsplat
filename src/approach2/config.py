@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-from dacite import from_dict
+from dacite import Config, from_dict
 from omegaconf import DictConfig, OmegaConf
 
 
@@ -37,7 +37,7 @@ def load_approach2_cfg(cfg_dict: DictConfig) -> Approach2Cfg:
     data = {} if sub is None else OmegaConf.to_container(sub, resolve=True)
     if "precision" in data:
         data["precision"] = str(data["precision"])  # Hydra parses precision=32 as int
-    cfg = from_dict(Approach2Cfg, data)
+    cfg = from_dict(Approach2Cfg, data, config=Config(strict=True))
     if cfg.head_mode not in ("score", "refine"):
         raise ValueError(f"approach2.head_mode must be score or refine, got {cfg.head_mode!r}")
     if cfg.head_arch not in ("unet", "transformer"):

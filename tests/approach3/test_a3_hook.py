@@ -53,3 +53,10 @@ def test_check_head_mode_mismatches():
         check_head_mode({k: v for k, v in ok.items() if k != "a2_head_arch"}, a2, a3, "x")
     with pytest.raises(ValueError, match="cond"):
         check_head_mode({**ok, "a3_head_cfg": {**asdict(a3), "cond": "adaln"}}, a2, a3, "x")
+
+
+def test_check_head_mode_names_arch_before_norm():
+    a2 = Approach2Cfg(head_mode="refine", head_arch="transformer", head_norm=True)
+    unet_ckpt = {"a2_head_mode": "refine", "a2_head_norm": False}  # also differs in head_norm
+    with pytest.raises(ValueError, match="head_arch"):
+        check_head_mode(unet_ckpt, a2, None, "x")
