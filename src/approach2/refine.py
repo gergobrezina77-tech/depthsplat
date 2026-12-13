@@ -5,7 +5,6 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 
 from ..model.types import Gaussians
-from .score_head import ScoreHead
 
 # Raw Gaussian channel groups (37 ch): opacity logit, xy offset, scale, rotation, SH (xyz, d_sh=9).
 _SH_DC = [10, 19, 28]
@@ -42,10 +41,11 @@ class DepthCapture:
 class RefineHook:
     """Forward hook on gaussian_head: returns raw + head residual and stores (raw, delta, score)."""
 
-    def __init__(self, gaussian_head: nn.Module, head: ScoreHead, depth: DepthCapture):
+    def __init__(self, gaussian_head: nn.Module, head: nn.Module, depth: DepthCapture):
         self.head = head
         self.depth = depth
         self.enabled = True
+        self.head_kwargs: dict = {}  # extra head args for the next call (k, num_views); reset after it
         self.sync_time = False
         self.last_time = 0.0
         self._captured: tuple[Tensor, Tensor, Tensor] | None = None
@@ -59,13 +59,14 @@ class RefineHook:
         # Always consume the depth so a bypass pass leaves nothing stale.
         depth = self.depth.pop()
         self._captured = None
+        kwargs, self.head_kwargs = self.head_kwargs, {}
         if not self.enabled:
             return output.float()
         self._sync()
         t0 = time.perf_counter()
         raw = output.float()
         x = torch.cat([raw, depth.float().clamp_min(1e-6).log()], dim=1)
-        out = self.head(x).float()
+        out = self.head(x, **kwargs).float()
         delta, score = out[:, :37], out[:, 37:]
         self._captured = (raw, delta, score)
         corrected = raw + delta

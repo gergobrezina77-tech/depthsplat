@@ -7,6 +7,7 @@ from hydra import compose, initialize
 from hydra.core.global_hydra import GlobalHydra
 
 from src.approach2.build import build_wrapper_a2, check_head_mode
+from src.approach2.config import Approach2Cfg
 from src.global_cfg import set_cfg
 
 CONFIG_PATH = "../../config"  # relative to this file
@@ -102,10 +103,10 @@ def test_checkpoint_records_head_norm(wrapper):
 def test_head_norm_mismatch_raises(saved, requested, ok):
     ckpt = {"a2_head_mode": "refine"} | ({} if saved is None else {"a2_head_norm": saved})
     if ok:
-        check_head_mode(ckpt, "refine", requested, "x.ckpt")
+        check_head_mode(ckpt, Approach2Cfg(head_mode="refine", head_norm=requested), None, "x.ckpt")
     else:
         with pytest.raises(ValueError, match="head_norm"):
-            check_head_mode(ckpt, "refine", requested, "x.ckpt")
+            check_head_mode(ckpt, Approach2Cfg(head_mode="refine", head_norm=requested), None, "x.ckpt")
 
 
 class _MetricsStub:

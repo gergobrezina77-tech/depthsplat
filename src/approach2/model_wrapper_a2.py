@@ -1,5 +1,6 @@
 import random
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 import torch
@@ -7,6 +8,8 @@ import torch
 from ..approach1.config import Approach1Cfg
 from ..approach1.freeze import set_frozen_eval
 from ..approach1.model_wrapper_a1 import ModelWrapperA1
+from ..approach3.config import TransformerHeadCfg
+from ..approach3.head import TransformerHead
 from ..global_cfg import get_cfg
 from .config import Approach2Cfg
 from .features import HeadInputHook, build_head_input, scores_to_gaussian_order
@@ -30,6 +33,7 @@ class ModelWrapperA2(ModelWrapperA1):
         step_tracker,
         a2_cfg: Approach2Cfg,
         eval_data_cfg=None,
+        a3_cfg: TransformerHeadCfg | None = None,
     ) -> None:
         super().__init__(
             optimizer_cfg,
@@ -44,13 +48,19 @@ class ModelWrapperA2(ModelWrapperA1):
             eval_data_cfg=eval_data_cfg,
         )
         self.a2_cfg = a2_cfg
+        self.a3_cfg = a3_cfg
         self.last_refine = None
         wrap_adapter_fp32(encoder.gaussian_adapter)  # fp32 adapter in both modes (spec 4/5.9)
         if a2_cfg.head_mode == "refine":
-            self.score_head = ScoreHead(
-                channels=a2_cfg.head_channels, out_channels=38, zero_init_channels=37,
-                norm=a2_cfg.head_norm,
-            )
+            if a2_cfg.head_arch == "transformer":
+                if a3_cfg is None:
+                    raise ValueError("approach2.head_arch=transformer needs a3_cfg (approach3 config)")
+                self.score_head = TransformerHead(a3_cfg)
+            else:
+                self.score_head = ScoreHead(
+                    channels=a2_cfg.head_channels, out_channels=38, zero_init_channels=37,
+                    norm=a2_cfg.head_norm,
+                )
             self.depth_capture = DepthCapture(encoder.gaussian_regressor)
             self.refine_hook = RefineHook(encoder.gaussian_head, self.score_head, self.depth_capture)
             self.head_hook = None
@@ -66,18 +76,25 @@ class ModelWrapperA2(ModelWrapperA1):
         self.a2_last_image_step = None
         self.a2_loss_window, self.a2_loss_sum, self.a2_loss_count = 0, 0.0, 0
 
-    def scores(self, batch, timings: dict | None = None):
+    @property
+    def head_takes_k(self) -> bool:
+        return self.a3_cfg is not None and self.a2_cfg.head_arch == "transformer" and self.a3_cfg.takes_k
+
+    def scores(self, batch, timings: dict | None = None, k: float | None = None):
         # batch is already shimmed. Score mode: DepthSplat runs without grad, only the head gets gradients.
         # Refine mode: the head is inside the forward, so gradients also flow through the adapter.
         # If `timings` is given, fills "encode_time" (encoder) and "head_time" (head only:
         # head input + score head + reordering), both CUDA-synchronized.
+        # `k` (budget fraction) is passed to the transformer head; a k-aware head requires it.
+        if self.head_takes_k and k is None:
+            raise ValueError("This k-aware head needs k: call scores(batch, k=...)")
         def tick():
             if timings is not None:
                 torch.cuda.synchronize()
             return time.time()
 
         if self.a2_cfg.head_mode == "refine":
-            return self._scores_refine(batch, timings, tick)
+            return self._scores_refine(batch, timings, tick, k)
         with torch.no_grad():
             t0 = tick()
             out = self.encoder(
@@ -95,10 +112,12 @@ class ModelWrapperA2(ModelWrapperA1):
             timings["head_time"] = t2 - t1
         return gaussians, s
 
-    def _scores_refine(self, batch, timings, tick):
+    def _scores_refine(self, batch, timings, tick, k):
         # No torch.no_grad(): the caller's grad mode decides. The backbone is frozen, so autograd
         # only records from the refine hook on.
         self.refine_hook.sync_time = timings is not None
+        if self.a2_cfg.head_arch == "transformer":
+            self.refine_hook.head_kwargs = {"k": k, "num_views": batch["context"]["image"].shape[1]}
         t0 = tick()
         out = self.encoder(
             batch["context"], self.global_step, False, scene_names=batch.get("scene")
@@ -144,6 +163,9 @@ class ModelWrapperA2(ModelWrapperA1):
         }
         checkpoint["a2_head_mode"] = self.a2_cfg.head_mode
         checkpoint["a2_head_norm"] = self.a2_cfg.head_norm
+        checkpoint["a2_head_arch"] = self.a2_cfg.head_arch
+        if self.a3_cfg is not None:
+            checkpoint["a3_head_cfg"] = asdict(self.a3_cfg)
 
     def on_load_checkpoint(self, checkpoint) -> None:
         # Lightning restores the optimizer from this dict afterwards; keep the configured eps on resume.
