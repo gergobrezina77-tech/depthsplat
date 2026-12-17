@@ -41,9 +41,11 @@ class DepthCapture:
 class RefineHook:
     """Forward hook on gaussian_head: returns raw + head residual and stores (raw, delta, score)."""
 
-    def __init__(self, gaussian_head: nn.Module, head: nn.Module, depth: DepthCapture):
+    def __init__(self, gaussian_head: nn.Module, head: nn.Module, depth: DepthCapture, max_offset: float = 0.0):
         self.head = head
         self.depth = depth
+        self.max_offset = max_offset  # > 0: head also outputs 3 free-means offset channels (fraction of depth)
+        self.last_offset: Tensor | None = None
         self.enabled = True
         self.head_kwargs: dict = {}  # extra head args for the next call (k, num_views); reset after it
         self.sync_time = False
@@ -67,9 +69,14 @@ class RefineHook:
         raw = output.float()
         x = torch.cat([raw, depth.float().clamp_min(1e-6).log()], dim=1)
         out = self.head(x, **kwargs).float()
-        delta, score = out[:, :37], out[:, 37:]
+        delta, score = out[:, :37], out[:, -1:]
         self._captured = (raw, delta, score)
         corrected = raw + delta
+        if self.max_offset > 0:
+            # Relative camera-space offset in [-max_offset, max_offset]; the encoder scales it by depth.
+            offset = self.max_offset * torch.tanh(out[:, 37:40])
+            self.last_offset = offset.detach()
+            corrected = torch.cat([corrected, offset], dim=1)
         self._sync()
         self.last_time = time.perf_counter() - t0
         return corrected
@@ -112,7 +119,7 @@ def wrap_adapter_fp32(adapter: nn.Module) -> None:
 
 @torch.no_grad()
 def refine_stats(
-    raw: Tensor, delta: Tensor, scale_min: float, scale_max: float
+    raw: Tensor, delta: Tensor, scale_min: float, scale_max: float, offset: Tensor | None = None
 ) -> dict[str, Tensor]:
     raw, delta = raw.float(), delta.float()
     stats = {
@@ -129,6 +136,9 @@ def refine_stats(
     stats["refine/scale_ratio/max"] = ratio.max()
     stats["refine/opacity_mean"] = torch.sigmoid(raw[:, 0] + delta[:, 0]).mean()
     stats["refine/opacity_mean_frozen"] = torch.sigmoid(raw[:, 0]).mean()
+    if offset is not None:
+        stats["refine/offset_rel_abs"] = offset.float().abs().mean()
+        stats["refine/offset_rel_max"] = offset.float().abs().max()
     return stats
 
 

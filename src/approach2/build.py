@@ -45,6 +45,9 @@ def check_head_mode(
 
     if a3_cfg is not None:
         ckpt_a3 = ckpt.get("a3_head_cfg", {})
+        # Checkpoints written before free means have no "max_offset" key: their means stayed on the ray.
+        if ckpt_a3:
+            ckpt_a3 = {"max_offset": 0.0, **ckpt_a3}
         for name, value in asdict(a3_cfg).items():
             if ckpt_a3.get(name) != value:
                 raise ValueError(

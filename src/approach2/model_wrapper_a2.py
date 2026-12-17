@@ -50,6 +50,7 @@ class ModelWrapperA2(ModelWrapperA1):
         self.a2_cfg = a2_cfg
         self.a3_cfg = a3_cfg
         self.last_refine = None
+        self.last_offset = None
         wrap_adapter_fp32(encoder.gaussian_adapter)  # fp32 adapter in both modes (spec 4/5.9)
         if a2_cfg.head_mode == "refine":
             if a2_cfg.head_arch == "transformer":
@@ -62,7 +63,8 @@ class ModelWrapperA2(ModelWrapperA1):
                     norm=a2_cfg.head_norm,
                 )
             self.depth_capture = DepthCapture(encoder.gaussian_regressor)
-            self.refine_hook = RefineHook(encoder.gaussian_head, self.score_head, self.depth_capture)
+            max_offset = a3_cfg.max_offset if a2_cfg.head_arch == "transformer" else 0.0
+            self.refine_hook = RefineHook(encoder.gaussian_head, self.score_head, self.depth_capture, max_offset)
             self.head_hook = None
         else:
             self.score_head = ScoreHead(channels=a2_cfg.head_channels, norm=a2_cfg.head_norm)
@@ -126,6 +128,7 @@ class ModelWrapperA2(ModelWrapperA1):
         t1 = tick()
         raw, delta, score = self.refine_hook.pop()
         self.last_refine = (raw.detach(), delta.detach())
+        self.last_offset = self.refine_hook.last_offset if self.refine_hook.max_offset > 0 else None
         b, v = out["depths"].shape[:2]
         s = scores_to_gaussian_order(score, b, v)
         if timings is not None:

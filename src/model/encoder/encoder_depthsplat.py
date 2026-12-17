@@ -243,6 +243,19 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
 
         gaussians = rearrange(gaussians, "(b v) c h w -> b v c h w", b=b, v=v)
 
+        # Free means (approach 3): 3 channels after the Gaussian parameters hold a camera-space offset of
+        # the mean as a fraction of its depth. Without them every mean stays on its pixel's ray at depth.
+        num_gaussian_parameters = self.gaussian_adapter.d_in + 2 + 1
+        offsets = None
+        if gaussians.shape[2] == num_gaussian_parameters + 3:
+            offsets = rearrange(gaussians[:, :, -3:], "b v c h w -> b v (h w) () () c")
+            gaussians = gaussians[:, :, :-3]
+        elif gaussians.shape[2] != num_gaussian_parameters:
+            raise ValueError(
+                f"gaussian_head gave {gaussians.shape[2]} channels, expected {num_gaussian_parameters} "
+                f"(+3 with free-means offsets)"
+            )
+
         depths = rearrange(depth, "b v h w -> b v (h w) () ()")
 
         # [B, V, H*W, 1, 1]
@@ -271,8 +284,13 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             densities = torch.cat([densities] * num_depths, dim=0)
             raw_gaussians = torch.cat(
                 [raw_gaussians] * num_depths, dim=0)
+            if offsets is not None:
+                offsets = torch.cat([offsets] * num_depths, dim=0)
 
             b *= num_depths
+
+        if offsets is not None:
+            offsets = offsets * depths[..., None]
 
         # [B, V, H*W, 1, 1]
         opacities = raw_gaussians[..., :1].sigmoid().unsqueeze(-1)
@@ -312,6 +330,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 (h, w),
                 input_images=sh_input_images.repeat(
                     len(depth_preds), 1, 1, 1, 1) if self.cfg.init_sh_input_img else None,
+                offsets=offsets,
             )
 
         else:
@@ -329,6 +348,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 ),
                 (h, w),
                 input_images=sh_input_images if self.cfg.init_sh_input_img else None,
+                offsets=offsets,
             )
 
         # Dump visualizations if needed.

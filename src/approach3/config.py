@@ -18,6 +18,7 @@ class TransformerHeadCfg:
     cond: str = "none"  # k input: "none", "token" or "adaln"
     k_target: str = "none"  # blocks that see k: "none", "residual" or "all"
     scope: list[str] = field(default_factory=lambda: ["per_view"] * 4)  # per block: "per_view" or "all_view"
+    max_offset: float = 0.0  # free means: camera-space offset bound, fraction of depth (0 = on the ray at depth)
 
     def k_blocks(self) -> list[bool]:
         # Per block, whether k is active.
@@ -53,6 +54,8 @@ def load_approach3_cfg(cfg_dict: DictConfig, required: bool = False) -> Transfor
         raise ValueError(f"approach3.scope entries must be per_view or all_view, got {cfg.scope!r}")
     if not 1 <= cfg.score_after <= cfg.depth:
         raise ValueError(f"approach3.score_after must be in [1, {cfg.depth}], got {cfg.score_after}")
+    if cfg.max_offset < 0:
+        raise ValueError(f"approach3.max_offset must be >= 0, got {cfg.max_offset}")
     if cfg.dim % cfg.heads != 0 or (cfg.dim // cfg.heads) % 8 != 0:
         raise ValueError(
             f"approach3.dim / heads must be an integer multiple of 8, got dim={cfg.dim}, heads={cfg.heads}"

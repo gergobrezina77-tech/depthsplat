@@ -50,7 +50,9 @@ class TransformerHead(nn.Module):
         self.score_proj = nn.Linear(cfg.dim, p * p * SCORE_CHANNELS)
         self.score_conv = nn.Conv2d(SCORE_CHANNELS + stem, 1, 3, padding=1)
         self.residual_proj = nn.Linear(cfg.dim, p * p * stem)
-        self.residual_conv = nn.Conv2d(2 * stem, in_channels - 1, 3, padding=1)
+        # Residual: 37 raw-channel corrections, then 3 free-means offset channels if max_offset > 0.
+        offset_channels = 3 if cfg.max_offset > 0 else 0
+        self.residual_conv = nn.Conv2d(2 * stem, in_channels - 1 + offset_channels, 3, padding=1)
         nn.init.zeros_(self.residual_conv.weight)
         nn.init.zeros_(self.residual_conv.bias)
 

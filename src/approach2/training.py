@@ -32,7 +32,8 @@ def masked_training_step(wrapper, batch):
     if cfg.head_mode == "refine":
         adapter_cfg = wrapper.encoder.gaussian_adapter.cfg
         for name, value in refine_stats(
-            *wrapper.last_refine, adapter_cfg.gaussian_scale_min, adapter_cfg.gaussian_scale_max
+            *wrapper.last_refine, adapter_cfg.gaussian_scale_min, adapter_cfg.gaussian_scale_max,
+            offset=wrapper.last_offset,
         ).items():
             wrapper.log(name, value)
     wrapper.log("info/global_step", wrapper.global_step)  # hack for ckpt monitor

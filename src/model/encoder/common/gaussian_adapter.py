@@ -58,6 +58,7 @@ class GaussianAdapter(nn.Module):
         eps: float = 1e-8,
         point_cloud: Float[Tensor, "*#batch 3"] | None = None,
         input_images: Tensor | None = None,
+        offsets: Float[Tensor, "*#batch 3"] | None = None,
     ) -> Gaussians:
         scales, rotations, sh = raw_gaussians.split((3, 4, 3 * self.d_sh), dim=-1)
 
@@ -89,6 +90,9 @@ class GaussianAdapter(nn.Module):
         # Compute Gaussian means.
         origins, directions = get_world_rays(coordinates, extrinsics, intrinsics)
         means = origins + directions * depths[..., None]
+        if offsets is not None:
+            # Free means: camera-space offset, rotated into world space.
+            means = means + (c2w_rotations @ offsets[..., None])[..., 0]
 
         return Gaussians(
             means=means,
