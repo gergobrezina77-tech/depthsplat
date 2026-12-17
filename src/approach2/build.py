@@ -43,11 +43,16 @@ def check_head_mode(
             f"but head_norm={head_norm} was requested (set approach2.head_norm={str(ckpt_norm).lower()})"
         )
 
+    # Checkpoints written before free means have no "a2_max_offset" key: their means stayed on the ray.
+    ckpt_offset = ckpt.get("a2_max_offset", 0.0)
+    if ckpt_offset != a2_cfg.max_offset:
+        raise ValueError(
+            f"Head checkpoint {path} was trained with max_offset={ckpt_offset}, "
+            f"but max_offset={a2_cfg.max_offset} was requested"
+        )
+
     if a3_cfg is not None:
         ckpt_a3 = ckpt.get("a3_head_cfg", {})
-        # Checkpoints written before free means have no "max_offset" key: their means stayed on the ray.
-        if ckpt_a3:
-            ckpt_a3 = {"max_offset": 0.0, **ckpt_a3}
         for name, value in asdict(a3_cfg).items():
             if ckpt_a3.get(name) != value:
                 raise ValueError(

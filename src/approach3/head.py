@@ -22,7 +22,7 @@ def sincos_2d(dim: int, rows: int, cols: int, device: torch.device) -> Tensor:
 
 
 class TransformerHead(nn.Module):
-    def __init__(self, cfg: TransformerHeadCfg, in_channels: int = 38) -> None:
+    def __init__(self, cfg: TransformerHeadCfg, in_channels: int = 38, offset_channels: int = 0) -> None:
         super().__init__()
         self.cfg = cfg
         self.k_blocks = cfg.k_blocks()
@@ -50,8 +50,7 @@ class TransformerHead(nn.Module):
         self.score_proj = nn.Linear(cfg.dim, p * p * SCORE_CHANNELS)
         self.score_conv = nn.Conv2d(SCORE_CHANNELS + stem, 1, 3, padding=1)
         self.residual_proj = nn.Linear(cfg.dim, p * p * stem)
-        # Residual: 37 raw-channel corrections, then 3 free-means offset channels if max_offset > 0.
-        offset_channels = 3 if cfg.max_offset > 0 else 0
+        # Residual: 37 raw-channel corrections, then the free-means offset channels (3 or 0).
         self.residual_conv = nn.Conv2d(2 * stem, in_channels - 1 + offset_channels, 3, padding=1)
         nn.init.zeros_(self.residual_conv.weight)
         nn.init.zeros_(self.residual_conv.bias)

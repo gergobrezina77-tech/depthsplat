@@ -1,0 +1,21 @@
+# @package _global_
+
+# R1f vs R1: free Gaussian means, camera-space offset up to 0.1 x depth per axis.
+approach2:
+  head_mode: refine
+  precision: "16-mixed"
+  head_arch: transformer
+  max_offset: 0.1
+approach3:
+  dim: 128
+  depth: 4
+  heads: 4
+  patch: 8
+  stem_channels: 32
+  score_after: 2
+  mlp_ratio: 4
+  n_freqs: 16
+  max_views: 16
+  cond: none
+  k_target: none
+  scope: [per_view, per_view, per_view, per_view]

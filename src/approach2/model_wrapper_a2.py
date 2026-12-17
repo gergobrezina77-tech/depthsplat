@@ -53,18 +53,21 @@ class ModelWrapperA2(ModelWrapperA1):
         self.last_offset = None
         wrap_adapter_fp32(encoder.gaussian_adapter)  # fp32 adapter in both modes (spec 4/5.9)
         if a2_cfg.head_mode == "refine":
+            offset_channels = 3 if a2_cfg.max_offset > 0 else 0  # free means
             if a2_cfg.head_arch == "transformer":
                 if a3_cfg is None:
                     raise ValueError("approach2.head_arch=transformer needs a3_cfg (approach3 config)")
-                self.score_head = TransformerHead(a3_cfg)
+                self.score_head = TransformerHead(a3_cfg, offset_channels=offset_channels)
             else:
+                # Outputs: 37 residual, 3 offset if max_offset > 0, 1 score; all but the score start at 0.
                 self.score_head = ScoreHead(
-                    channels=a2_cfg.head_channels, out_channels=38, zero_init_channels=37,
-                    norm=a2_cfg.head_norm,
+                    channels=a2_cfg.head_channels, out_channels=38 + offset_channels,
+                    zero_init_channels=37 + offset_channels, norm=a2_cfg.head_norm,
                 )
             self.depth_capture = DepthCapture(encoder.gaussian_regressor)
-            max_offset = a3_cfg.max_offset if a2_cfg.head_arch == "transformer" else 0.0
-            self.refine_hook = RefineHook(encoder.gaussian_head, self.score_head, self.depth_capture, max_offset)
+            self.refine_hook = RefineHook(
+                encoder.gaussian_head, self.score_head, self.depth_capture, a2_cfg.max_offset
+            )
             self.head_hook = None
         else:
             self.score_head = ScoreHead(channels=a2_cfg.head_channels, norm=a2_cfg.head_norm)
@@ -167,6 +170,7 @@ class ModelWrapperA2(ModelWrapperA1):
         checkpoint["a2_head_mode"] = self.a2_cfg.head_mode
         checkpoint["a2_head_norm"] = self.a2_cfg.head_norm
         checkpoint["a2_head_arch"] = self.a2_cfg.head_arch
+        checkpoint["a2_max_offset"] = self.a2_cfg.max_offset
         if self.a3_cfg is not None:
             checkpoint["a3_head_cfg"] = asdict(self.a3_cfg)
 

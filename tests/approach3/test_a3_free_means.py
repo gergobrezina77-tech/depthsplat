@@ -9,8 +9,9 @@ from omegaconf import OmegaConf
 from torch import nn
 
 from src.approach2.build import build_wrapper_a2, check_head_mode
-from src.approach2.config import Approach2Cfg
+from src.approach2.config import Approach2Cfg, load_approach2_cfg
 from src.approach2.refine import DepthCapture, RefineHook, refine_stats
+from src.approach2.score_head import ScoreHead
 from src.approach3.config import load_approach3_cfg
 from src.approach3.head import TransformerHead
 from src.global_cfg import set_cfg
@@ -25,24 +26,39 @@ def a3_cfg(rung: str, **kw):
     return load_approach3_cfg(OmegaConf.create({"approach3": {**sub, **kw}}))
 
 
-def test_max_offset_defaults_to_zero_and_rejects_negative():
-    assert a3_cfg("r2").max_offset == 0.0
+def a2_cfg(**kw):
+    return load_approach2_cfg(OmegaConf.create({"approach2": {"head_mode": "refine", **kw}}))
+
+
+def test_max_offset_defaults_to_zero_and_is_validated():
+    assert a2_cfg().max_offset == 0.0
     with pytest.raises(ValueError, match="max_offset"):
-        a3_cfg("r2", max_offset=-0.1)
+        a2_cfg(max_offset=-0.1)
+    with pytest.raises(ValueError, match="max_offset"):
+        load_approach2_cfg(OmegaConf.create({"approach2": {"head_mode": "score", "max_offset": 0.1}}))
 
 
-def test_r2f_is_r2_plus_max_offset():
-    r2, r2f = asdict(a3_cfg("r2")), asdict(a3_cfg("r2f"))
-    assert r2f["max_offset"] == 0.1
-    assert {k for k in r2 if r2[k] != r2f[k]} == {"max_offset"}
+@pytest.mark.parametrize("rung", ["r0", "r1", "r2"])
+def test_free_rung_is_base_plus_max_offset(rung):
+    base = OmegaConf.to_container(OmegaConf.load(REPO / f"config/approach3/{rung}.yaml"))
+    free = OmegaConf.to_container(OmegaConf.load(REPO / f"config/approach3/{rung}f.yaml"))
+    assert free["approach2"].pop("max_offset") == 0.1
+    assert free == base
 
 
-@pytest.mark.parametrize("max_offset,channels", [(0.0, 38), (0.1, 41)])
-def test_head_channels_and_zero_init(max_offset, channels):
-    head = TransformerHead(a3_cfg("r2", max_offset=max_offset, **SMALL))
+@pytest.mark.parametrize("offset_channels,channels", [(0, 38), (3, 41)])
+def test_transformer_head_channels_and_zero_init(offset_channels, channels):
+    head = TransformerHead(a3_cfg("r2", **SMALL), offset_channels=offset_channels)
     out = head(torch.randn(4, 38, 32, 48), k=0.3, num_views=2)
     assert out.shape == (4, channels, 32, 48)
     assert torch.equal(out[:, :-1], torch.zeros_like(out[:, :-1]))  # residual and offset start at 0
+
+
+def test_unet_head_channels_and_zero_init():
+    head = ScoreHead(channels=[8, 8], out_channels=41, zero_init_channels=40, norm=True)
+    out = head(torch.randn(2, 38, 32, 48))
+    assert out.shape == (2, 41, 32, 48)
+    assert torch.equal(out[:, :-1], torch.zeros_like(out[:, :-1]))
 
 
 def test_hook_appends_bounded_offset():
@@ -112,8 +128,8 @@ def test_adapter_offsets_rotate_into_world():
 ROOT = Path("/mnt/hdd/depthsplat/datasets/re10k_overfit5")
 
 
-@pytest.fixture(scope="module")
-def built_r2f():
+@pytest.fixture(scope="module", params=["r0f", "r2f"])
+def built_free(request):
     if not torch.cuda.is_available():
         pytest.skip("needs CUDA")
     GlobalHydra.instance().clear()
@@ -121,7 +137,7 @@ def built_r2f():
         cfg_dict = compose(
             config_name="main",
             overrides=[
-                "+experiment=re10k", "+approach2=re10k_small", "+approach3=r2f",
+                "+experiment=re10k", "+approach2=re10k_small", f"+approach3={request.param}",
                 "dataset.view_sampler.num_context_views=2", f"dataset.roots=[{ROOT}]",
                 "data_loader.train.batch_size=1", "data_loader.train.num_workers=0",
                 "data_loader.train.persistent_workers=false",
@@ -137,16 +153,17 @@ def built_r2f():
 
 
 @torch.no_grad()
-def test_fresh_head_keeps_frozen_means(built_r2f):
-    wrapper, batch = built_r2f
+def test_fresh_head_keeps_frozen_means(built_free):
+    wrapper, batch = built_free
     gaussians, _ = wrapper.scores(batch, k=0.5)
     torch.testing.assert_close(gaussians.means, wrapper.frozen_gaussians(batch).means)
 
 
 @torch.no_grad()
-def test_offset_saturates_at_max_offset_times_depth(built_r2f):
-    wrapper, batch = built_r2f
-    conv = wrapper.score_head.residual_conv
+def test_offset_saturates_at_max_offset_times_depth(built_free):
+    wrapper, batch = built_free
+    head = wrapper.score_head
+    conv = head.residual_conv if isinstance(head, TransformerHead) else head.out
     signs = torch.tensor([1.0, -1.0, 1.0], device=conv.bias.device)
     conv.bias[37:40] = 20.0 * signs  # tanh -> +-1: every Gaussian moves by +-r * depth per camera axis
     try:
@@ -154,7 +171,7 @@ def test_offset_saturates_at_max_offset_times_depth(built_r2f):
         frozen = wrapper.frozen_gaussians(batch).means
     finally:
         conv.bias[37:40] = 0.0
-    r = wrapper.a3_cfg.max_offset
+    r = wrapper.a2_cfg.max_offset
     wrapper.refine_hook.enabled = False  # backbone depth only, head bypassed
     try:
         depth = wrapper.encoder(batch["context"], 0, False)["depths"].flatten(1)  # [b, v*h*w], Gaussian order
@@ -169,9 +186,10 @@ def test_offset_saturates_at_max_offset_times_depth(built_r2f):
 
 
 def test_old_checkpoint_without_max_offset_counts_as_zero():
-    a2 = Approach2Cfg(head_mode="refine", head_arch="transformer", head_norm=True)
-    old = {k: v for k, v in asdict(a3_cfg("r2")).items() if k != "max_offset"}
-    ckpt = {"a2_head_mode": "refine", "a2_head_norm": True, "a2_head_arch": "transformer", "a3_head_cfg": old}
-    check_head_mode(ckpt, a2, a3_cfg("r2"), "x")
+    a3 = a3_cfg("r2")
+    old = {"a2_head_mode": "refine", "a2_head_norm": True, "a2_head_arch": "transformer", "a3_head_cfg": asdict(a3)}
+    check_head_mode(old, Approach2Cfg(head_mode="refine", head_arch="transformer", head_norm=True), a3, "x")
+    free = Approach2Cfg(head_mode="refine", head_arch="transformer", head_norm=True, max_offset=0.1)
     with pytest.raises(ValueError, match="max_offset"):
-        check_head_mode(ckpt, a2, a3_cfg("r2f"), "x")
+        check_head_mode(old, free, a3, "x")
+    check_head_mode({**old, "a2_max_offset": 0.1}, free, a3, "x")

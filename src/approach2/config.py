@@ -29,6 +29,7 @@ class Approach2Cfg:
     adam_eps: float = 1e-8  # AdamW eps; 1e-6 caps the steps of weights with tiny gradients
     val_image_scene: str | None = None  # val comparison image: scene, None = first val scene, "random" = random each val
     val_image_every: int = 0  # optimizer steps between val comparison images; 0 = every validation
+    max_offset: float = 0.0  # refine mode, free means: camera-space offset bound as a fraction of depth (0 = on the ray)
 
 
 def load_approach2_cfg(cfg_dict: DictConfig) -> Approach2Cfg:
@@ -46,6 +47,10 @@ def load_approach2_cfg(cfg_dict: DictConfig) -> Approach2Cfg:
         raise ValueError("approach2.head_arch=transformer requires approach2.head_mode=refine")
     if cfg.precision not in ("32", "16-mixed"):
         raise ValueError(f"approach2.precision must be 32 or 16-mixed, got {cfg.precision!r}")
+    if cfg.max_offset < 0:
+        raise ValueError(f"approach2.max_offset must be >= 0, got {cfg.max_offset}")
+    if cfg.max_offset > 0 and cfg.head_mode != "refine":
+        raise ValueError("approach2.max_offset > 0 requires approach2.head_mode=refine")
     if cfg.logger not in ("tensorboard", "wandb", "both"):
         raise ValueError(f"approach2.logger must be tensorboard, wandb or both, got {cfg.logger!r}")
     return cfg

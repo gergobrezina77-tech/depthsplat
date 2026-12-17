@@ -1,0 +1,8 @@
+# @package _global_
+
+# R0f vs R0: free Gaussian means, camera-space offset up to 0.1 x depth per axis.
+approach2:
+  head_mode: refine
+  precision: "16-mixed"
+  head_arch: unet
+  max_offset: 0.1

@@ -5,6 +5,7 @@ approach2:
   head_mode: refine
   precision: "16-mixed"
   head_arch: transformer
+  max_offset: 0.1
 approach3:
   dim: 128
   depth: 4
@@ -18,4 +19,3 @@ approach3:
   cond: token
   k_target: residual
   scope: [per_view, per_view, per_view, per_view]
-  max_offset: 0.1
