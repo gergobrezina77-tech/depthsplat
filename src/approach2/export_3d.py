@@ -44,18 +44,29 @@ def save_ply(gaussians, extrinsics, path: Path) -> None:
     )
 
 
+def refine_sets(wrapper, batch) -> dict:
+    sets = {"frozen": wrapper.frozen_gaussians(batch)}
+    if wrapper.head_takes_k:
+        # A k-aware head refines differently per budget: one head pass per k, as in the eval.
+        for k in BUDGETS:
+            gaussians, s = wrapper.scores(batch, k=k)
+            sets[f"refine_k{k}"] = select_top_k(gaussians, s, k)
+    else:
+        gaussians, s = wrapper.scores(batch)
+        sets |= {f"refine_k{k}": select_top_k(gaussians, s, k) for k in BUDGETS}
+    return sets
+
+
 def export_step(wrapper, batch) -> None:
     batch = wrapper.data_shim(batch)
     scene = batch["scene"][0]
     out = Path(get_cfg()["output_dir"])
     _, _, _, h, w = batch["context"]["image"].shape
-    gaussians, s = wrapper.scores(batch)
-    sets = {"frozen": wrapper.frozen_gaussians(batch)}
-    sets |= {f"refine_k{k}": select_top_k(gaussians, s, k) for k in BUDGETS}
+    sets = refine_sets(wrapper, batch)
 
     with torch.autocast("cuda", enabled=False):
         ctx = batch["context"]
-        t = torch.linspace(0, 1, NUM_FRAMES, device=s.device)
+        t = torch.linspace(0, 1, NUM_FRAMES, device=ctx["image"].device)
         t = (torch.cos(torch.pi * (t + 1)) + 1) / 2
         extrinsics = interpolate_extrinsics(ctx["extrinsics"][0, 0], ctx["extrinsics"][0, -1], t)[None]
         intrinsics = interpolate_intrinsics(ctx["intrinsics"][0, 0], ctx["intrinsics"][0, -1], t)[None]
