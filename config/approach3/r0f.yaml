@@ -1,8 +1,10 @@
 # @package _global_
 
-# R0f vs R0: free Gaussian means, camera-space offset up to 0.1 x depth per axis.
+# R0f vs R0: free Gaussian means, camera-space offset up to 0.1 x depth per axis,
+# plus a norm after each stride-2 conv (the run without it overflowed FP16 at step 12654).
 approach2:
   head_mode: refine
   precision: "16-mixed"
   head_arch: unet
   max_offset: 0.1
+  down_norm: true

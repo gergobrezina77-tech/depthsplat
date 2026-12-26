@@ -63,6 +63,7 @@ class ModelWrapperA2(ModelWrapperA1):
                 self.score_head = ScoreHead(
                     channels=a2_cfg.head_channels, out_channels=38 + offset_channels,
                     zero_init_channels=37 + offset_channels, norm=a2_cfg.head_norm,
+                    down_norm=a2_cfg.down_norm,
                 )
             self.depth_capture = DepthCapture(encoder.gaussian_regressor)
             self.refine_hook = RefineHook(
@@ -70,7 +71,9 @@ class ModelWrapperA2(ModelWrapperA1):
             )
             self.head_hook = None
         else:
-            self.score_head = ScoreHead(channels=a2_cfg.head_channels, norm=a2_cfg.head_norm)
+            self.score_head = ScoreHead(
+                channels=a2_cfg.head_channels, norm=a2_cfg.head_norm, down_norm=a2_cfg.down_norm
+            )
             self.head_hook = HeadInputHook(encoder.gaussian_head)
         self.a2_rows: dict = {}
         self.a2_scenes: set[str] = set()
@@ -169,6 +172,7 @@ class ModelWrapperA2(ModelWrapperA1):
         }
         checkpoint["a2_head_mode"] = self.a2_cfg.head_mode
         checkpoint["a2_head_norm"] = self.a2_cfg.head_norm
+        checkpoint["a2_down_norm"] = self.a2_cfg.down_norm
         checkpoint["a2_head_arch"] = self.a2_cfg.head_arch
         checkpoint["a2_max_offset"] = self.a2_cfg.max_offset
         if self.a3_cfg is not None:

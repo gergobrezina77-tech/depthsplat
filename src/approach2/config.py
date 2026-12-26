@@ -26,6 +26,7 @@ class Approach2Cfg:
     accumulate_grad_batches: int = 1  # batches per optimizer step
     logger: str = "tensorboard"  # "tensorboard", "wandb" or "both"
     head_norm: bool = False  # GroupNorm in every head double conv (False = checkpoints before 2026-11-26)
+    down_norm: bool = False  # U-Net head: GroupNorm after every stride-2 conv (False = checkpoints before 2026-12-25)
     adam_eps: float = 1e-8  # AdamW eps; 1e-6 caps the steps of weights with tiny gradients
     val_image_scene: str | None = None  # val comparison image: scene, None = first val scene, "random" = random each val
     val_image_every: int = 0  # optimizer steps between val comparison images; 0 = every validation

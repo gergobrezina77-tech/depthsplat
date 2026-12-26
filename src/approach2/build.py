@@ -43,6 +43,14 @@ def check_head_mode(
             f"but head_norm={head_norm} was requested (set approach2.head_norm={str(ckpt_norm).lower()})"
         )
 
+    # Checkpoints written before down_norm have no "a2_down_norm" key and no norm after the stride-2 convs.
+    ckpt_down = ckpt.get("a2_down_norm", False)
+    if ckpt_down != a2_cfg.down_norm:
+        raise ValueError(
+            f"Head checkpoint {path} was trained with down_norm={ckpt_down}, "
+            f"but down_norm={a2_cfg.down_norm} was requested (set approach2.down_norm={str(ckpt_down).lower()})"
+        )
+
     # Checkpoints written before free means have no "a2_max_offset" key: their means stayed on the ray.
     ckpt_offset = ckpt.get("a2_max_offset", 0.0)
     if ckpt_offset != a2_cfg.max_offset:

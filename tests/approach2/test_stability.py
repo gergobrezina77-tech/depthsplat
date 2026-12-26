@@ -109,6 +109,18 @@ def test_head_norm_mismatch_raises(saved, requested, ok):
             check_head_mode(ckpt, Approach2Cfg(head_mode="refine", head_norm=requested), None, "x.ckpt")
 
 
+@pytest.mark.parametrize("saved,requested,ok", [
+    (None, False, True), (None, True, False), (True, True, True), (True, False, False),
+])
+def test_down_norm_mismatch_raises(saved, requested, ok):
+    ckpt = {"a2_head_mode": "refine"} | ({} if saved is None else {"a2_down_norm": saved})
+    if ok:
+        check_head_mode(ckpt, Approach2Cfg(head_mode="refine", down_norm=requested), None, "x.ckpt")
+    else:
+        with pytest.raises(ValueError, match="down_norm"):
+            check_head_mode(ckpt, Approach2Cfg(head_mode="refine", down_norm=requested), None, "x.ckpt")
+
+
 class _MetricsStub:
     def __init__(self):
         self.rows = []

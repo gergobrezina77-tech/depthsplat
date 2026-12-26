@@ -38,11 +38,12 @@ def test_max_offset_defaults_to_zero_and_is_validated():
         load_approach2_cfg(OmegaConf.create({"approach2": {"head_mode": "score", "max_offset": 0.1}}))
 
 
-@pytest.mark.parametrize("rung", ["r0", "r1", "r2"])
+@pytest.mark.parametrize("rung", ["r0", "r1", "r2", "r3", "r4", "r5"])
 def test_free_rung_is_base_plus_max_offset(rung):
     base = OmegaConf.to_container(OmegaConf.load(REPO / f"config/approach3/{rung}.yaml"))
     free = OmegaConf.to_container(OmegaConf.load(REPO / f"config/approach3/{rung}f.yaml"))
     assert free["approach2"].pop("max_offset") == 0.1
+    assert free["approach2"].pop("down_norm", False) == (rung == "r0")
     assert free == base
 
 
@@ -128,7 +129,7 @@ def test_adapter_offsets_rotate_into_world():
 ROOT = Path("/mnt/hdd/depthsplat/datasets/re10k_overfit5")
 
 
-@pytest.fixture(scope="module", params=["r0f", "r2f"])
+@pytest.fixture(scope="module", params=["r0f", "r2f", "r5f"])
 def built_free(request):
     if not torch.cuda.is_available():
         pytest.skip("needs CUDA")

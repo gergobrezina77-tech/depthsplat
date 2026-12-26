@@ -25,6 +25,7 @@ class ScoreHead(nn.Module):
         out_channels: int = 1,
         zero_init_channels: int = 0,
         norm: bool = False,
+        down_norm: bool = False,
     ):
         super().__init__()
         self.num_levels = len(channels)
@@ -34,11 +35,15 @@ class ScoreHead(nn.Module):
             nn.GroupNorm(8, channels[0]),
             nn.GELU(),
         )
-        # Encoder levels at 1, 1/2, 1/4, 1/8; stride-2 convs go between them.
+        # Encoder levels at 1, 1/2, 1/4, 1/8; stride-2 convs go between them. down_norm=True adds a GroupNorm
+        # after each: else its gain multiplies with the next conv's, which overflowed FP16 in the first r0f run.
         self.enc = nn.ModuleList(_double_conv(c, c, norm) for c in channels)
-        self.down = nn.ModuleList(
+        downs = [
             nn.Conv2d(channels[i], channels[i + 1], 3, stride=2, padding=1)
             for i in range(self.num_levels - 1)
+        ]
+        self.down = nn.ModuleList(
+            nn.Sequential(conv, nn.GroupNorm(8, conv.out_channels)) if down_norm else conv for conv in downs
         )
         # Decoder: bilinear upsample, concat skip, two convs.
         self.dec = nn.ModuleList(

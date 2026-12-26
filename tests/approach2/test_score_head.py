@@ -69,3 +69,31 @@ def test_norm_stops_amplification_through_the_layers(norm):
         assert growth < 20.0
     else:
         assert growth > 1e4
+
+
+def test_down_norm_leaves_no_two_convs_without_a_norm_between():
+    head = ScoreHead(norm=True, down_norm=True)
+    leaves = [m for m in head.modules() if isinstance(m, (torch.nn.Conv2d, torch.nn.GroupNorm))]
+    for conv, following in zip(leaves[:-1], leaves[1:]):
+        if isinstance(conv, torch.nn.Conv2d):
+            assert isinstance(following, torch.nn.GroupNorm)
+
+
+@pytest.mark.parametrize("down_norm", [False, True])
+def test_down_norm_stops_down_conv_gain_from_reaching_the_next_conv(down_norm):
+
+    # r0f crash: the gains of a down conv and the conv after it multiplied past the FP16 maximum.
+    torch.manual_seed(0)
+    head = ScoreHead(norm=True, down_norm=down_norm)
+    seen = []
+    head.enc[3][0].register_forward_hook(lambda m, i, o: seen.append(o.abs().max().item()))
+    x = torch.randn(1, 38, 64, 64)
+    with torch.no_grad():
+        head(x)
+        for p in (head.down[2][0] if down_norm else head.down[2]).parameters():
+            p.mul_(1000)
+        head(x)
+    if down_norm:
+        assert seen[1] < 1.1 * seen[0]
+    else:
+        assert seen[1] > 900 * seen[0]
